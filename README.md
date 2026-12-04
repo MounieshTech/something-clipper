@@ -1,58 +1,58 @@
 # something-clipper
 
-AI video clipper structured with **separate `client/` (React + Vite + TypeScript + Tailwind)** and **`server/` (Python + FastAPI + FFmpeg)** workspaces for clean development and deployment.
+AI Video Clipper built with **Matt Pocock's AI SDLC** (PRD + tracer-bullet vertical slices + tight verification loops):
+
+- **`client/`**: React + Vite + TypeScript + `shadcn/ui` + **TanStack Router** + **TanStack Query**
+- **`server/`**: Python + FastAPI + **FastAPI Users** (Google OAuth2 + gated dev test login) + SQLAlchemy async (SQLite) + **FFmpeg**
 
 ## Repository Layout
 
 ```text
 something-clipper/
-├── client/               # React + Vite + TypeScript frontend
-├── server/               # Python FastAPI backend + FFmpeg job pipeline
-└── docker-compose.yml    # Containerized client (Nginx) + server deployment
+├── AGENTS.md                 # Engineering conventions & test commands
+├── docs/
+│   ├── PRD.md                # Product requirements & API contract
+│   └── PLAN.md               # Vertical-slice plan
+├── client/                   # Vite + React + shadcn/ui + TanStack frontend
+├── server/                   # FastAPI + FastAPI Users + FFmpeg backend
+└── docker-compose.yml        # Containerized deployment
 ```
 
-## Prerequisites
+## Authentication Setup
 
-- **Node.js 20+** and `npm`
-- **Python 3.11+**
-- **`ffmpeg` & `ffprobe`** on `PATH` (required for probing & rendering clips)
-- Optional: **`yt-dlp`** on `PATH` (required for remote URL downloads)
+- **Development / Testing:** `ENABLE_DEV_AUTH=true` (default in `server/.env.example`) enables the **Test Account Login** button (`POST /api/auth/dev-login`) so you can sign in and test all flows immediately without OAuth credentials.
+- **Production (Google OAuth Only):** Set `ENABLE_DEV_AUTH=false` and configure `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL`, and `JWT_SECRET` in `server/.env`.
 
-## Local Development
+## Run Locally
 
-### 1. Start the Python server (`server/`)
+### 1. Python Server (`server/`)
 
-```bash
+```powershell
 cd server
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
 
-API docs will be available at `http://localhost:8000/docs`.
+### 2. Vite Client (`client/`)
 
-### 2. Start the Vite client (`client/`)
-
-```bash
+```powershell
 cd client
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api/*` requests directly to `http://localhost:8000` in development.
+Open `http://localhost:5173`.
 
-## Production / Docker Deployment
+## Verification
 
-```bash
-docker compose up --build
+```powershell
+# Backend integration tests
+cd server
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Frontend lint & production build
+cd client
+npm run lint
+npm run build
 ```
-
-- **Frontend (Nginx):** `http://localhost:3000` (proxies `/api/*` to `server:8000`)
-- **Backend (FastAPI):** `http://localhost:8000`
-
-You can also deploy `client/` (static `npm run build` output in `client/dist/`) to Vercel or Cloudflare Pages and set `VITE_API_BASE_URL` to your hosted Python server URL.
