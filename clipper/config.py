@@ -1,0 +1,43 @@
+"""Settings loaded from environment variables (and an optional .env file)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_MODELS = [
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+]
+
+
+def load_env(path: str | Path = ".env") -> None:
+    """Minimal .env loader. Real environment variables always win."""
+    p = Path(path)
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+@dataclass
+class Settings:
+    api_key: str = ""
+    models: list[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
+    whisper_model: str = "base"
+    base_url: str = "https://openrouter.ai/api/v1"
+
+
+def get_settings() -> Settings:
+    load_env()
+    models = [m.strip() for m in os.environ.get("OPENROUTER_MODELS", "").split(",") if m.strip()]
+    return Settings(
+        api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
+        models=models or list(DEFAULT_MODELS),
+        whisper_model=os.environ.get("WHISPER_MODEL", "base").strip() or "base",
+    )
