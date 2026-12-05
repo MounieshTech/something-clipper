@@ -43,6 +43,3 @@ Output goes to `./out`: `clips/*.mp4`, `plan.json` (why each clip was chosen), `
 pytest
 ```
 
-## Roadmap
-
-Webcam/screen split layouts, a local web UI, caption style presets, and a review pass that re-checks clip endings.
