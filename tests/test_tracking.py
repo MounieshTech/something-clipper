@@ -125,3 +125,22 @@ def test_keeps_last_face_position_briefly_before_following_motion():
     assert t[0] == 900
     assert t[1:5] == [None, None, None, None]  # hold (the path keeps the old position)
     assert t[5] == 300  # face gone too long: follow the movement
+
+
+def test_expression_is_a_balanced_tree_not_a_long_chain():
+    keyframes = [(i * 0.125, 300.0 + (10 if i % 2 else -10) * 3) for i in range(400)]
+    expr = crop_x_expression(keyframes)
+    depth = max_depth = 0
+    for ch in expr:
+        depth += ch == "("
+        depth -= ch == ")"
+        max_depth = max(max_depth, depth)
+    assert max_depth < 30  # a flat chain of 400 terms would nest ~400 deep in FFmpeg's parser
+
+
+def test_plan_crop_limits_the_number_of_keyframes():
+    from clipper.tracking import MAX_KEYFRAMES
+
+    samples = [sample(i * 0.125, [face(500 + (150 if i % 2 else -150) + i * 3)]) for i in range(800)]
+    kf = plan_crop(samples, CROP_W, 0, 1320)
+    assert len(kf) <= MAX_KEYFRAMES

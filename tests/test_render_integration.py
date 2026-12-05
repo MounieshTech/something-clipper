@@ -135,3 +135,21 @@ def test_pipeline_default_watermark_comes_from_settings(wide_video, tmp_path, mo
 
     result = run_pipeline("x.mp4", PipelineOptions(out_dir=tmp_path / "o2", watermark_text=""), Settings(api_key="k"))
     assert not Path(result.clips[0]["path"]).with_suffix(".ass").exists()
+
+
+def test_long_crop_expression_is_accepted_by_this_ffmpeg(wide_video, tmp_path):
+    """Regression: newer FFmpeg refused crop expressions with ~100+ chained terms."""
+    faces_left, faces_right = 300, 1000
+    samples = [Sample(t=i * 0.125, faces=[Face(cx=faces_left if i % 6 < 3 else faces_right, cy=300, w=120, h=140, score=0.95)])
+               for i in range(64)]
+    analysis = Analysis(src_w=1280, src_h=720, duration=8.0, samples=samples)
+    out = render_clip(wide_video, clip(0, 8), [], tmp_path / "long.mp4", RenderOptions(captions=False), analysis)
+    assert probe_dimensions(out) == (1080, 1920)
+
+
+def test_ffmpeg_failure_message_surfaces_the_cause(tmp_path):
+    from clipper.render import ffmpeg_failure_message
+
+    stderr = "banner\n[Parsed_crop_0] Failed to configure input pad\n[vf#0:0] Error reinitializing filters!\nframe=0\nConversion failed!"
+    msg = ffmpeg_failure_message(stderr, tmp_path / "x.ffmpeg.log")
+    assert "Failed to configure input pad" in msg and "Error reinitializing filters" in msg and "x.ffmpeg.log" in msg

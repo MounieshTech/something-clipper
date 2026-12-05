@@ -164,6 +164,14 @@ def passthrough_graph(ass_name: str | None) -> str:
     return f"[0:v]ass={ass_name}[v]" if ass_name else "[0:v]null[v]"
 
 
+def ffmpeg_failure_message(stderr: str, log_path: Path) -> str:
+    """The lines that explain the failure, not just the tail (which is often only fallout)."""
+    keywords = ("error", "invalid", "failed", "unable", "no such", "cannot", "not found", "undefined")
+    lines = [l.strip() for l in stderr.splitlines() if any(k in l.lower() for k in keywords)]
+    shown = lines[:6] if lines else stderr.strip().splitlines()[-6:]
+    return "ffmpeg failed:\n  " + "\n  ".join(shown) + f"\n(full ffmpeg output saved to {log_path})"
+
+
 # --------------------------------------------------------------------------
 # Public entry point
 # --------------------------------------------------------------------------
@@ -219,7 +227,9 @@ def render_clip(
     ]
     result = subprocess.run(cmd, cwd=out_path.parent, capture_output=True, text=True)
     if result.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {result.stderr[-800:]}")
+        log_path = out_path.with_suffix(".ffmpeg.log")
+        log_path.write_text(result.stderr, encoding="utf-8", errors="replace")
+        raise RuntimeError(ffmpeg_failure_message(result.stderr, log_path))
     if opts.save_layout_report:
         out_path.with_suffix(".layout.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return out_path

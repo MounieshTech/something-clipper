@@ -9,6 +9,7 @@ from __future__ import annotations
 from clipper.analysis import Face, Sample
 
 MOTION_MIN_ENERGY = 0.01  # share of pixels moving before we trust the motion position
+MAX_KEYFRAMES = 120  # per segment; keeps the FFmpeg command short (Windows allows ~32k chars)
 FACE_HOLD_SECONDS = 0.75  # after losing a face, keep the last position this long before using motion
 
 
@@ -157,7 +158,10 @@ def simplify(times: list[float], xs: list[float], cuts: list[bool], tolerance: f
 
 def crop_x_expression(keyframes: list[tuple[float, float]], jump: float = 0.001) -> str:
     """FFmpeg expression of t for the crop's x: linear between keyframes, a step where two
-    keyframes are `jump` seconds apart or less. Flat sum (no nesting), so it stays short."""
+    keyframes are `jump` seconds apart or less.
+
+    The terms are added as a balanced tree, not one long a+b+c+... chain: newer FFmpeg
+    versions refuse to configure a crop whose expression chain is about 100 terms deep."""
     if not keyframes:
         return "0"
     x0 = keyframes[0][1]
@@ -168,7 +172,16 @@ def crop_x_expression(keyframes: list[tuple[float, float]], jump: float = 0.001)
             continue
         span = max(jump, t1 - t0)
         terms.append(f"({dx:.1f})*clip((t-{t0:.3f})/{span:.3f},0,1)")
-    return f"{x0:.1f}" + "".join("+" + term for term in terms)
+    if not terms:
+        return f"{x0:.1f}"
+    return f"{x0:.1f}+{_balanced_sum(terms)}"
+
+
+def _balanced_sum(terms: list[str]) -> str:
+    if len(terms) == 1:
+        return terms[0]
+    mid = len(terms) // 2
+    return f"({_balanced_sum(terms[:mid])}+{_balanced_sum(terms[mid:])})"
 
 
 def with_cut_steps(
@@ -207,4 +220,10 @@ def plan_crop(
     targets = build_targets(samples, crop_w, region)
     xs = smooth_path(times, targets, cuts, crop_w, min_x, max_x)
     t2, x2, c2 = with_cut_steps(times, xs, cuts)
-    return simplify(t2, x2, c2)
+    tolerance = 4.0
+    keyframes = simplify(t2, x2, c2, tolerance)
+    # keep the FFmpeg command a sensible size: relax the tolerance until few enough remain
+    while len(keyframes) > MAX_KEYFRAMES and tolerance < 400:
+        tolerance *= 1.6
+        keyframes = simplify(t2, x2, c2, tolerance)
+    return keyframes
