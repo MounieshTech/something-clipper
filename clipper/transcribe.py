@@ -7,12 +7,21 @@ import subprocess
 from pathlib import Path
 
 
-def extract_audio(video: Path, wav: Path) -> None:
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", str(wav)],
-        check=True,
+def decode_audio(video: Path):
+    """Decode to 16 kHz mono float32 with FFmpeg, so faster-whisper never needs PyAV to open files."""
+    import numpy as np
+
+    proc = subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(video),
+         "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"],
         capture_output=True,
     )
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg could not read audio: {proc.stderr.decode(errors='replace')[-400:]}")
+    audio = np.frombuffer(proc.stdout, dtype=np.float32)
+    if audio.size == 0:
+        raise RuntimeError("The video has no audio track to transcribe.")
+    return audio
 
 
 def transcribe(video: Path, workdir: Path, model_name: str = "base", language: str | None = None) -> dict:
@@ -20,13 +29,10 @@ def transcribe(video: Path, workdir: Path, model_name: str = "base", language: s
     from faster_whisper import WhisperModel  # lazy: heavy import
 
     workdir.mkdir(parents=True, exist_ok=True)
-    wav = workdir / "audio.wav"
-    extract_audio(video, wav)
+    audio = decode_audio(video)
 
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
-    raw_segments, info = model.transcribe(
-        str(wav), word_timestamps=True, vad_filter=True, language=language
-    )
+    raw_segments, info = model.transcribe(audio, word_timestamps=True, vad_filter=True, language=language)
     segments = []
     for i, seg in enumerate(raw_segments):
         words = [
