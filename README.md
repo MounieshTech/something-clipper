@@ -21,6 +21,8 @@ cp .env.example .env      # then paste your free key from https://openrouter.ai/
 
 ## Usage
 
+https://youtu.be/mskEXYqt9ak
+
 ```bash
 python -m clipper "https://www.youtube.com/watch?v=..."      # or a local file
 python -m clipper talk.mp4 --max-clips 8 --min-len 25 --max-len 55 --whisper small
