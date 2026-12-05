@@ -81,9 +81,22 @@ def chunk_segments(segments: list[dict], max_chars: int = 48000) -> list[list[di
     return chunks
 
 
-def build_messages(chunk: list[dict], min_len: float, max_len: float, max_clips: int) -> list[dict]:
+def overlaps_any(start: float, end: float, ranges: list[tuple[float, float]], tolerance: float = 1.0) -> bool:
+    return any(start < r_end - tolerance and end > r_start + tolerance for r_start, r_end in ranges)
+
+
+def build_messages(
+    chunk: list[dict], min_len: float, max_len: float, max_clips: int,
+    exclude: list[tuple[float, float]] | None = None,
+) -> list[dict]:
     system = SYSTEM_PROMPT.format(min_len=int(min_len), max_len=int(max_len), max_clips=max_clips)
     user = "Transcript:\n<transcript>\n" + format_segments(chunk) + "\n</transcript>"
+    if exclude:
+        used = ", ".join(f"{a:.0f}s-{b:.0f}s" for a, b in exclude)
+        user += (
+            f"\n\nThese time ranges were already turned into clips: {used}. "
+            "Choose different moments that do not overlap any of them."
+        )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -157,7 +170,8 @@ def complete_with_fallback(
 # Validation
 # --------------------------------------------------------------------------
 def validate_clips(
-    raw_clips: list[dict], segments: list[dict], min_len: float, max_len: float, max_clips: int
+    raw_clips: list[dict], segments: list[dict], min_len: float, max_len: float, max_clips: int,
+    exclude: list[tuple[float, float]] | None = None,
 ) -> list[Clip]:
     by_id = {s["id"]: s for s in segments}
     ordered_ids = sorted(by_id)
@@ -182,6 +196,8 @@ def validate_clips(
             end = by_id[eid]["end"]
         if end - start < min_len:
             continue
+        if exclude and overlaps_any(start, end, exclude):
+            continue  # already turned into a clip in an earlier round
 
         try:
             score = float(raw.get("score", 5))
@@ -222,6 +238,7 @@ def plan_clips(
     max_clips: int = 5,
     complete: Completer | None = None,
     max_chars: int = 48000,
+    exclude: list[tuple[float, float]] | None = None,
 ) -> list[Clip]:
     if not segments:
         return []
@@ -230,9 +247,9 @@ def plan_clips(
 
     raw: list[dict] = []
     for chunk in chunk_segments(segments, max_chars=max_chars):
-        messages = build_messages(chunk, min_len, max_len, max_clips)
+        messages = build_messages(chunk, min_len, max_len, max_clips, exclude)
         data = complete_with_fallback(settings.models, messages, complete)
         clips = data.get("clips", []) if isinstance(data, dict) else []
         if isinstance(clips, list):
             raw.extend(c for c in clips if isinstance(c, dict))
-    return validate_clips(raw, segments, min_len, max_len, max_clips)
+    return validate_clips(raw, segments, min_len, max_len, max_clips, exclude)

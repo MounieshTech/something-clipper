@@ -1,9 +1,14 @@
-"""The whole job as one function, so a command line, a web backend or a test can call it.
+"""The whole job, as an object a command line, a web backend or a test can drive.
 
-    result = run_pipeline("talk.mp4", PipelineOptions(out_dir=Path("out")), settings, progress=print)
+    session = ClipSession("talk.mp4", PipelineOptions(out_dir=Path("out")), settings, progress=print)
+    session.prepare()                 # download + transcribe, once
+    new = session.make_clips()        # a round of clips
+    more = session.make_clips()       # another round: different moments, numbering continues
+    session.cleanup()                 # delete everything except the finished clips
 
-`progress(stage, message)` is called as work proceeds (stage is one of: download,
-transcribe, plan, render, done) so a frontend can show it.
+`run_pipeline(...)` does prepare + one round, for callers that want a single call.
+`progress(stage, message)` is called as work proceeds (stages: download, transcribe,
+plan, render, done).
 """
 
 from __future__ import annotations
@@ -19,6 +24,9 @@ from clipper.render import RenderOptions
 from clipper.watermark import make_watermark
 
 Progress = Callable[[str, str], None]
+
+# Files the program writes next to each finished clip; removed by cleanup(), the .mp4 is kept.
+CLIP_SIDE_SUFFIXES = (".ass", ".layout.json", ".ffmpeg.log")
 
 
 class NoClipsFound(RuntimeError):
@@ -52,62 +60,161 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "clip"
 
 
+def _is_inside(path: Path, folder: Path) -> bool:
+    try:
+        path.resolve().relative_to(folder.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+class ClipSession:
+    def __init__(
+        self,
+        source: str,
+        options: PipelineOptions,
+        settings: Settings,
+        progress: Progress | None = None,
+    ) -> None:
+        self.source = source
+        self.options = options
+        self.settings = settings
+        self._say: Progress = progress or (lambda stage, message: None)
+        self.out = options.out_dir
+        self.work = self.out / "work"
+        self.clips_dir = self.out / "clips"
+        self.video: Path | None = None
+        self.transcript: dict | None = None
+        self.clips: list[dict] = []  # every clip made in this session, all rounds
+
+    # ---- one-time preparation -------------------------------------------------
+    def prepare(self) -> None:
+        from clipper.download import fetch_source
+        from clipper.transcribe import load_transcript, save_transcript, transcribe
+
+        self.out.mkdir(parents=True, exist_ok=True)
+        self._say("download", "Getting video")
+        self.video = fetch_source(self.source, self.work)
+
+        transcript_path = self.out / "transcript.json"
+        if self.options.reuse_transcript and transcript_path.is_file():
+            self._say("transcribe", "Reusing saved transcript")
+            self.transcript = load_transcript(transcript_path)
+        else:
+            self._say("transcribe", f"Transcribing locally (whisper '{self.settings.whisper_model}')")
+            self.transcript = transcribe(self.video, self.work, self.settings.whisper_model, self.options.language)
+            save_transcript(self.transcript, transcript_path)
+
+    # ---- a round of clips -------------------------------------------------------
+    def _next_clip_number(self) -> int:
+        """Continue after the highest clip_NN already in the folder, so nothing is overwritten."""
+        highest = 0
+        if self.clips_dir.is_dir():
+            for f in self.clips_dir.iterdir():
+                m = re.match(r"clip_(\d+)_", f.name)
+                if m:
+                    highest = max(highest, int(m.group(1)))
+        return highest + 1
+
+    def make_clips(self) -> list[dict]:
+        """Pick and render a new round. Moments already used in earlier rounds are skipped.
+        Raises NoClipsFound if nothing suitable is left."""
+        from clipper.planner import plan_clips
+        from clipper.render import render_clip
+
+        if self.video is None or self.transcript is None:
+            raise RuntimeError("Call prepare() first")
+        opts = self.options
+
+        self._say("plan", "Choosing clips with OpenRouter")
+        used = [(c["start"], c["end"]) for c in self.clips]
+        planned = plan_clips(
+            self.transcript["segments"], self.settings,
+            min_len=opts.min_len, max_len=opts.max_len, max_clips=opts.max_clips,
+            exclude=used or None,
+        )
+        if not planned:
+            raise NoClipsFound(
+                "No suitable clips found. Try a longer video or a wider --min-len/--max-len."
+                if not self.clips else "No more suitable clips found in this video."
+            )
+
+        wm_text = self.settings.watermark_text if opts.watermark_text is None else opts.watermark_text
+        render_opts = RenderOptions(
+            aspect=opts.aspect,
+            captions=opts.captions,
+            caption_position=opts.caption_position,
+            watermark=make_watermark(wm_text, opts.watermark_position, opts.watermark_opacity),
+            split_layout=opts.split_layout,
+        )
+        all_words = [w for seg in self.transcript["segments"] for w in seg["words"]]
+
+        number = self._next_clip_number()
+        new: list[dict] = []
+        for i, clip in enumerate(planned):
+            self._say("render", f"Rendering clip {i + 1}/{len(planned)}: {clip.title}")
+            path = self.clips_dir / f"clip_{number + i:02d}_{_slug(clip.title)}.mp4"
+            render_clip(self.video, clip, all_words, path, render_opts)
+            new.append({"path": str(path), **clip.to_dict()})
+        self.clips.extend(new)
+
+        (self.out / "plan.json").write_text(
+            json.dumps([{k: v for k, v in c.items()} for c in self.clips], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        self._say("done", f"{len(new)} clip(s) in {self.clips_dir}")
+        return new
+
+    # ---- cleanup ----------------------------------------------------------------
+    def cleanup(self) -> list[Path]:
+        """Delete everything this program made except the finished clip videos:
+        the downloaded source video, transcript, plan and the per-clip helper files.
+
+        Safe by construction:
+        - a video you gave as a file on your own disk is never touched; only a copy this
+          program downloaded into its work folder is removed
+        - only files with the program's own names are removed, never whole folders
+          that might hold other things
+        """
+        removed: list[Path] = []
+
+        def remove(path: Path) -> None:
+            try:
+                if path.is_file():
+                    path.unlink()
+                    removed.append(path)
+            except OSError:
+                pass
+
+        if self.video is not None and _is_inside(self.video, self.work):
+            remove(self.video)
+        if self.work.is_dir():
+            for pattern in ("source.*", "*.part", "*.ytdl", "audio.wav"):
+                for f in self.work.glob(pattern):
+                    remove(f)
+            try:
+                self.work.rmdir()  # only succeeds if empty
+            except OSError:
+                pass
+
+        for name in ("plan.json", "transcript.json"):
+            remove(self.out / name)
+
+        if self.clips_dir.is_dir():
+            for f in self.clips_dir.iterdir():
+                if f.name.startswith("clip_") and f.name.endswith(CLIP_SIDE_SUFFIXES):
+                    remove(f)
+        return removed
+
+
 def run_pipeline(
     source: str,
     options: PipelineOptions,
     settings: Settings,
     progress: Progress | None = None,
 ) -> PipelineResult:
-    # heavy imports stay inside so importing this module is cheap
-    from clipper.download import fetch_source
-    from clipper.planner import plan_clips
-    from clipper.render import render_clip
-    from clipper.transcribe import load_transcript, save_transcript, transcribe
-
-    say: Progress = progress or (lambda stage, message: None)
-    out = options.out_dir
-    work = out / "work"
-    clips_dir = out / "clips"
-    out.mkdir(parents=True, exist_ok=True)
-
-    say("download", "Getting video")
-    video = fetch_source(source, work)
-
-    transcript_path = out / "transcript.json"
-    if options.reuse_transcript and transcript_path.is_file():
-        say("transcribe", "Reusing saved transcript")
-        transcript = load_transcript(transcript_path)
-    else:
-        say("transcribe", f"Transcribing locally (whisper '{settings.whisper_model}')")
-        transcript = transcribe(video, work, settings.whisper_model, options.language)
-        save_transcript(transcript, transcript_path)
-
-    say("plan", "Choosing clips with OpenRouter")
-    clips = plan_clips(
-        transcript["segments"], settings,
-        min_len=options.min_len, max_len=options.max_len, max_clips=options.max_clips,
-    )
-    (out / "plan.json").write_text(
-        json.dumps([c.to_dict() for c in clips], ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    if not clips:
-        raise NoClipsFound("No suitable clips found. Try a longer video or a wider --min-len/--max-len.")
-
-    wm_text = settings.watermark_text if options.watermark_text is None else options.watermark_text
-    render_opts = RenderOptions(
-        aspect=options.aspect,
-        captions=options.captions,
-        caption_position=options.caption_position,
-        watermark=make_watermark(wm_text, options.watermark_position, options.watermark_opacity),
-        split_layout=options.split_layout,
-    )
-
-    all_words = [w for seg in transcript["segments"] for w in seg["words"]]
-    result = PipelineResult(out_dir=out)
-    for i, clip in enumerate(clips, 1):
-        say("render", f"Rendering clip {i}/{len(clips)}: {clip.title}")
-        path = clips_dir / f"clip_{i:02d}_{_slug(clip.title)}.mp4"
-        render_clip(video, clip, all_words, path, render_opts)
-        result.clips.append({"path": str(path), **clip.to_dict()})
-    say("done", f"{len(result.clips)} clip(s) in {clips_dir}")
-    return result
+    """prepare + one round of clips."""
+    session = ClipSession(source, options, settings, progress)
+    session.prepare()
+    session.make_clips()
+    return PipelineResult(out_dir=session.out, clips=list(session.clips))

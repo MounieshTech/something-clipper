@@ -65,23 +65,48 @@ python -m clipper call.mp4 --no-split              # never use the stacked two-p
 python -m clipper talk.mp4 --aspect 16:9           # no reframing, keep landscape
 ```
 
-Output goes to `./out`: `clips/*.mp4`, `plan.json` (why each clip was chosen), `transcript.json`.
+### More clips, then clean up
+
+When the clips are ready it asks:
+
+```
+Do you want to create more clips from this video?
+  (no = delete the downloaded video and temporary files, keep only the clips) [y/N]:
+```
+
+- **y** - makes another round from the same video and transcript (no new download or transcribing). It picks *different* moments, skips the ones already used, and numbering continues (`clip_06...`). Ask as many times as you like; it stops when no suitable moments are left.
+- **n** (or Enter) - deletes the downloaded video, `transcript.json`, `plan.json` and the per-clip helper files (`.ass`, `.layout.json`, `.ffmpeg.log`). **Only the `.mp4` clips stay** in `out/clips`.
+- A video you gave as a file on your own computer is **never deleted**, only the copy that was downloaded from a link.
+- If something fails before any clip is made, nothing is deleted, so you can retry with `--reuse-transcript`.
+
+```bash
+python -m clipper talk.mp4 --keep-files    # ask about more clips, but never delete anything
+python -m clipper talk.mp4 --no-ask        # old behaviour: no questions, no deleting
+```
+When it is not run in an interactive terminal (for example from a script) it does not ask and keeps all files.
+
+Before cleanup, `./out` holds `clips/*.mp4`, `plan.json` (why each clip was chosen) and `transcript.json`.
 
 ## Use it from code (for a future backend)
 
 ```python
 from pathlib import Path
 from clipper.config import get_settings
-from clipper.pipeline import PipelineOptions, run_pipeline
+from clipper.pipeline import ClipSession, PipelineOptions
 
-result = run_pipeline(
+session = ClipSession(
     "talk.mp4",
     PipelineOptions(out_dir=Path("out"), watermark_text="mybrand"),
     get_settings(),
     progress=lambda stage, message: print(stage, message),   # download/transcribe/plan/render/done
 )
-print(result.clips)   # [{"path", "title", "start", "end", "duration", "score", "reason"}, ...]
+session.prepare()                 # download + transcribe, once
+first = session.make_clips()      # [{"path", "title", "start", "end", "duration", "score", "reason"}, ...]
+more = session.make_clips()       # another round: different moments (raises NoClipsFound when none left)
+session.cleanup()                 # delete everything except the finished clips
 ```
+
+`run_pipeline(source, options, settings)` does `prepare()` plus one round in a single call.
 
 ## Known limits
 
@@ -97,7 +122,7 @@ print(result.clips)   # [{"path", "title", "start", "end", "duration", "score", 
 ## Tests
 
 ```bash
-pytest          # 60+ tests; the render tests are skipped if ffmpeg is missing
+pytest          # 80+ tests; the render tests are skipped if ffmpeg is missing
 ```
 
 The bundled face model is YuNet (MIT, see `clipper/models/YuNet-LICENSE`).
