@@ -1,0 +1,105 @@
+from clipper.analysis import Analysis, Face, Sample
+from clipper.layout import is_video_call, plan_call_layout, plan_layout, speaker_per_sample
+
+W, H = 1920, 1080
+
+
+def call_sample(t, left_mouth=0.0, right_mouth=0.0, seam=8.0):
+    return Sample(
+        t=t,
+        seam=seam,
+        faces=[
+            Face(cx=480, cy=500, w=200, h=240, score=0.95, mouth=left_mouth),
+            Face(cx=1440, cy=520, w=210, h=250, score=0.95, mouth=right_mouth),
+        ],
+    )
+
+
+def analysis(samples, duration):
+    return Analysis(src_w=W, src_h=H, duration=duration, samples=samples)
+
+
+def test_detects_a_video_call():
+    a = analysis([call_sample(i * 0.125) for i in range(40)], 5.0)
+    assert is_video_call(a)
+
+
+def test_same_camera_two_shot_without_a_divider_is_not_a_call():
+    a = analysis([call_sample(i * 0.125, seam=0.0) for i in range(40)], 5.0)
+    assert not is_video_call(a)
+
+
+def test_one_face_is_not_a_call():
+    s = [Sample(t=i * 0.125, seam=8.0, faces=[Face(cx=900, cy=500, w=200, h=240, score=0.9)]) for i in range(40)]
+    assert not is_video_call(analysis(s, 5.0))
+
+
+def test_face_reaching_deep_into_the_other_window_is_not_a_call():
+    def sm(t):
+        return Sample(t=t, seam=8.0, faces=[Face(cx=900, cy=500, w=600, h=600, score=0.9),
+                                            Face(cx=1500, cy=500, w=300, h=300, score=0.9)])
+    assert not is_video_call(analysis([sm(i * 0.125) for i in range(40)], 5.0))
+
+
+def test_speaker_follows_the_moving_mouth():
+    samples = [call_sample(i * 0.125, left_mouth=6.0, right_mouth=0.1) for i in range(16)]
+    samples += [call_sample(2.0 + i * 0.125, left_mouth=0.1, right_mouth=6.0) for i in range(16)]
+    spk = speaker_per_sample(analysis(samples, 4.0))
+    assert spk[3] == "L" and spk[-3] == "R"
+
+
+def test_speaker_keeps_previous_when_both_are_quiet():
+    samples = [call_sample(i * 0.125, left_mouth=6.0, right_mouth=0.1) for i in range(10)]
+    samples += [call_sample(1.25 + i * 0.125, 0.0, 0.0) for i in range(10)]
+    spk = speaker_per_sample(analysis(samples, 2.5))
+    assert spk[-1] == "L"
+
+
+def times(n, step=0.125):
+    return [i * step for i in range(n)]
+
+
+def test_one_long_speaker_shows_only_that_person():
+    segs = plan_call_layout(times(80), ["L"] * 80, 10.0)
+    assert [(s.kind, s.panel) for s in segs] == [("track", "L")]
+    assert segs[0].start == 0 and segs[0].end == 10.0
+
+
+def test_back_and_forth_is_stacked():
+    spk = (["L"] * 12 + ["R"] * 12) * 3
+    segs = plan_call_layout(times(len(spk)), spk, len(spk) * 0.125)
+    assert [s.kind for s in segs] == ["stack"]
+
+
+def test_split_only_in_part_of_the_clip():
+    # L talks 0-12s alone, then a quick exchange, then R talks alone to the end
+    spk = ["L"] * 96 + (["R"] * 8 + ["L"] * 8) * 3 + ["R"] * 120
+    t = times(len(spk))
+    segs = plan_call_layout(t, spk, len(spk) * 0.125, window=2.0)
+    kinds = [s.kind for s in segs]
+    assert "stack" in kinds and "track" in kinds
+    assert segs[0].kind == "track" and segs[0].panel == "L"
+    assert segs[-1].kind == "track" and segs[-1].panel == "R"
+
+
+def test_segments_are_contiguous_and_cover_the_clip():
+    spk = ["L"] * 40 + ["R"] * 5 + ["L"] * 40 + ["R"] * 60
+    segs = plan_call_layout(times(len(spk)), spk, len(spk) * 0.125)
+    assert segs[0].start == 0 and abs(segs[-1].end - len(spk) * 0.125) < 1e-9
+    for a, b in zip(segs, segs[1:]):
+        assert a.end == b.start
+        assert (a.kind, a.panel) != (b.kind, b.panel)
+
+
+def test_no_segment_is_shorter_than_the_minimum():
+    spk = ["L"] * 30 + ["R"] * 3 + ["L"] * 30 + ["R"] * 4 + ["L"] * 60
+    segs = plan_call_layout(times(len(spk)), spk, len(spk) * 0.125, window=0.5, min_segment=3.0)
+    assert all(s.duration >= 3.0 - 1e-9 for s in segs) or len(segs) == 1
+
+
+def test_plan_layout_respects_allow_split():
+    a = analysis([call_sample(i * 0.125, left_mouth=6.0, right_mouth=6.0 if i % 16 > 8 else 0.1) for i in range(80)], 10.0)
+    on, rep_on = plan_layout(a, allow_split=True)
+    off, rep_off = plan_layout(a, allow_split=False)
+    assert rep_on["video_call"] is True and rep_off["video_call"] is False
+    assert [s.kind for s in off] == ["track"]

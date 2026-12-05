@@ -1,5 +1,7 @@
+import pytest
+
 from clipper.captions import ass_time, build_ass, group_words
-from clipper.render import build_filter, crop_x_expression, plan_crop_positions
+from clipper.watermark import DEFAULT_WATERMARK, Watermark, make_watermark
 
 
 def words(n=10, step=0.4):
@@ -34,36 +36,51 @@ def test_build_ass_is_relative_to_clip_start_and_escapes_braces():
     assert "OUTSIDE" not in ass
     assert "{bad}" not in ass.upper() and "(BAD)" in ass
     assert "PlayResX: 1080" in ass
+    assert "Watermark" not in ass
 
 
-def test_crop_not_needed_for_portrait_source():
-    assert plan_crop_positions([], 10, src_w=720, src_h=1280) is None
+@pytest.mark.parametrize("pos,align", [("top", "8"), ("middle", "5"), ("bottom", "2")])
+def test_caption_position_sets_alignment(pos, align):
+    ass = build_ass(words(3), 0, 5, 1080, 1920, caption_position=pos)
+    style = next(l for l in ass.splitlines() if l.startswith("Style: Default"))
+    assert style.split(",")[18] == align
 
 
-def test_crop_centers_when_no_faces():
-    crop_w, crop_h, pos = plan_crop_positions([], 10, 1920, 1080)
-    assert (crop_w, crop_h) == (606, 1080)
-    assert pos == [(0.0, (1920 - 606) // 2)]
+def test_caption_position_rejects_unknown():
+    with pytest.raises(ValueError):
+        build_ass(words(3), 0, 5, 1080, 1920, caption_position="left")
 
 
-def test_crop_follows_face_but_ignores_small_jitter():
-    # Face parked at 25% of the frame, with tiny wobble: one stable position.
-    centers = [(t / 2, 0.25 + (0.002 if t % 2 else 0)) for t in range(16)]
-    _, _, pos = plan_crop_positions(centers, 8, 1920, 1080)
-    assert all(x < 1920 / 2 - 606 / 2 for _, x in pos)
-    assert len({x for _, x in pos}) <= 2
+def test_default_watermark_is_clipsome():
+    assert DEFAULT_WATERMARK == "clipsome"
+    assert Watermark().text == "clipsome"
 
 
-def test_crop_moves_when_speaker_changes():
-    centers = [(t / 2, 0.2) for t in range(8)] + [(4 + t / 2, 0.8) for t in range(8)]
-    _, _, pos = plan_crop_positions(centers, 8, 1920, 1080)
-    assert len(pos) == 2 and pos[0][1] < pos[1][1]
+def test_watermark_is_drawn_for_whole_clip_even_without_captions():
+    ass = build_ass([], 0, 30, 1080, 1920, watermark=Watermark(text="mybrand"))
+    wm_lines = [l for l in ass.splitlines() if l.startswith("Dialogue") and "Watermark" in l]
+    assert len(wm_lines) == 1 and wm_lines[0].endswith(",mybrand")
+    assert "0:00:00.00,0:00:31.00" in wm_lines[0]
 
 
-def test_crop_expression_and_filter():
-    assert crop_x_expression([(0.0, 100)]) == "100"
-    assert crop_x_expression([(0.0, 100), (4.0, 300)]) == "if(lt(t,4.0),100,300)"
-    vf = build_filter((606, 1080, [(0.0, 100)]), "c.ass")
-    assert vf.startswith("crop=w=606:h=1080:x='100':y=0,scale=1080:1920")
-    assert vf.endswith("ass=c.ass")
-    assert build_filter(None, None) == "null"
+def test_watermark_position_and_opacity():
+    wm = Watermark(text="x", position="bottom-left", opacity=1.0)
+    assert wm.alignment == 1 and wm.alpha_hex == "00"
+    assert Watermark(opacity=0.0).alpha_hex == "FF"
+    assert Watermark(opacity=5).opacity == 1.0  # clamped
+    with pytest.raises(ValueError):
+        Watermark(position="middle")
+
+
+def test_watermark_text_cannot_inject_ass_override_tags():
+    ass = build_ass([], 0, 5, 1080, 1920, watermark=Watermark(text="{\\an5}hi"))
+    line = next(l for l in ass.splitlines() if "Watermark," in l and l.startswith("Dialogue"))
+    text = line.split("0,0,0,,", 1)[1]
+    assert text == "(an5)hi"  # braces and backslash neutralised
+
+
+def test_make_watermark_empty_means_none():
+    assert make_watermark("") is None
+    assert make_watermark("   ") is None
+    assert make_watermark(None) is None
+    assert make_watermark(" brand ").text == "brand"

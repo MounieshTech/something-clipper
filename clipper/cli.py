@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import sys
 from pathlib import Path
 
+from clipper.captions import CAPTION_POSITIONS
 from clipper.config import get_settings
+from clipper.watermark import POSITIONS as WATERMARK_POSITIONS
 
 
 def _log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "clip"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -29,8 +25,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-clips", type=int, default=5)
     p.add_argument("--whisper", default=None, help="Whisper size: tiny/base/small/medium")
     p.add_argument("--language", default=None, help="Force transcript language, e.g. en")
-    p.add_argument("--no-captions", action="store_true")
     p.add_argument("--reuse-transcript", action="store_true", help="Skip transcription if transcript.json exists")
+
+    cap = p.add_argument_group("captions")
+    cap.add_argument("--no-captions", action="store_true", help="Do not draw our captions")
+    cap.add_argument("--source-has-captions", action="store_true",
+                     help="The video already has burned-in captions: do not add ours on top")
+    cap.add_argument("--caption-position", choices=CAPTION_POSITIONS, default="bottom")
+
+    wm = p.add_argument_group("watermark")
+    wm.add_argument("--watermark", default=None, metavar="TEXT",
+                    help="Watermark text (default: WATERMARK_TEXT from .env, else 'clipsome')")
+    wm.add_argument("--no-watermark", action="store_true", help="No watermark")
+    wm.add_argument("--watermark-pos", choices=list(WATERMARK_POSITIONS), default="top-right")
+    wm.add_argument("--watermark-opacity", type=float, default=0.7, help="0 (invisible) to 1 (solid)")
+
+    lay = p.add_argument_group("layout")
+    lay.add_argument("--no-split", action="store_true",
+                     help="Never use the stacked two-person layout for video calls")
     return p
 
 
@@ -40,50 +52,40 @@ def main(argv: list[str] | None = None) -> int:
     if args.whisper:
         settings.whisper_model = args.whisper
 
-    from clipper.download import fetch_source
-    from clipper.planner import PlannerError, plan_clips
-    from clipper.render import render_clip
-    from clipper.transcribe import load_transcript, save_transcript, transcribe
+    from clipper.pipeline import NoClipsFound, PipelineOptions, run_pipeline
+    from clipper.planner import PlannerError
 
-    out = Path(args.out)
-    work = out / "work"
-    clips_dir = out / "clips"
-    out.mkdir(parents=True, exist_ok=True)
-
-    _log("1/4 Getting video...")
-    video = fetch_source(args.source, work)
-
-    transcript_path = out / "transcript.json"
-    if args.reuse_transcript and transcript_path.is_file():
-        _log("2/4 Reusing saved transcript")
-        transcript = load_transcript(transcript_path)
+    if args.no_watermark:
+        wm_text: str | None = ""
     else:
-        _log(f"2/4 Transcribing locally (whisper '{settings.whisper_model}')...")
-        transcript = transcribe(video, work, settings.whisper_model, args.language)
-        save_transcript(transcript, transcript_path)
+        wm_text = args.watermark  # None -> settings default
 
-    _log("3/4 Choosing clips with OpenRouter...")
+    options = PipelineOptions(
+        out_dir=Path(args.out),
+        aspect=args.aspect,
+        min_len=args.min_len,
+        max_len=args.max_len,
+        max_clips=args.max_clips,
+        language=args.language,
+        reuse_transcript=args.reuse_transcript,
+        captions=not (args.no_captions or args.source_has_captions),
+        caption_position=args.caption_position,
+        watermark_text=wm_text,
+        watermark_position=args.watermark_pos,
+        watermark_opacity=args.watermark_opacity,
+        split_layout=not args.no_split,
+    )
+
+    steps = {"download": "1/4", "transcribe": "2/4", "plan": "3/4", "render": "4/4", "done": "Done"}
     try:
-        clips = plan_clips(
-            transcript["segments"], settings,
-            min_len=args.min_len, max_len=args.max_len, max_clips=args.max_clips,
-        )
+        result = run_pipeline(args.source, options, settings, lambda stage, msg: _log(f"{steps.get(stage, '')} {msg}"))
     except PlannerError as exc:
         _log(f"Planning failed: {exc}")
         return 2
-    (out / "plan.json").write_text(
-        json.dumps([c.to_dict() for c in clips], ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    if not clips:
-        _log("No suitable clips found. Try a longer video or a wider --min-len/--max-len.")
+    except NoClipsFound as exc:
+        _log(str(exc))
         return 1
 
-    _log(f"4/4 Rendering {len(clips)} clip(s)...")
-    all_words = [w for seg in transcript["segments"] for w in seg["words"]]
-    for i, clip in enumerate(clips, 1):
-        path = clips_dir / f"clip_{i:02d}_{_slug(clip.title)}.mp4"
-        render_clip(video, clip, all_words, path, aspect=args.aspect, captions=not args.no_captions)
-        _log(f"  [{i}/{len(clips)}] {path}  ({clip.duration:.0f}s) {clip.title}")
-
-    _log(f"Done. Clips are in {clips_dir}")
+    for i, c in enumerate(result.clips, 1):
+        _log(f"  [{i}] {c['path']}  ({c['duration']:.0f}s) {c['title']}")
     return 0

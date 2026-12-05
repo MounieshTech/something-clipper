@@ -1,20 +1,31 @@
 # something-clipper
 
-Turn long videos (podcasts, streams, interviews) into captioned short clips. Costs ₹0: everything runs locally except one call to a **free OpenRouter model**.
+Turn long videos (podcasts, streams, interviews, vlogs) into captioned short clips. Costs ₹0: everything runs on your CPU except one call to a **free OpenRouter model**. No graphics card needed.
 
 ## How it works
 
 1. **Download** - local file, or a URL via `yt-dlp`
 2. **Transcribe** - `faster-whisper` on your CPU, word-level timestamps
 3. **Pick clips** - a free OpenRouter model chooses moments by transcript segment ID; times are mapped and validated locally (length, overlap, no invented timestamps), with model fallback and retries
-4. **Render** - FFmpeg cuts the clip, OpenCV follows the speaker's face for a 9:16 crop, and word-by-word captions are burned in with libass
+4. **Look at the video** - ~8 samples/second: faces (YuNet, bundled), movement, scene cuts, mouth movement, and a divider down the middle (video call)
+5. **Plan the framing** - a smooth crop path that follows the subject, or a stacked two-person layout for video calls
+6. **Render** - one FFmpeg pass: crop/stack, burned-in captions, watermark. Audio is copied untouched, so it cannot drift out of sync.
+
+### Framing
+
+- **Follows the face.** Faces first; if two or more fit in one window they are centred together; otherwise the biggest face, sticking with the same person.
+- **No face (action, sports)?** It holds the last face position for ~0.75 s, then follows where the movement is.
+- **Scene cuts.** The window jumps with the cut instead of panning across it.
+- **Video call (two windows side by side).** Detected from the divider plus a face in each window. The two windows are stacked (person A on top, B below) **only while the two are going back and forth**. When one person talks for a while, only that person is shown, full height. Who is speaking comes from mouth movement (no audio model, no GPU). Layouts last at least 3 s so it never flickers.
+
+The per-clip decisions are saved next to each clip as `clip_XX_*.layout.json`.
 
 ## Setup
 
 Requires Python 3.10+ and FFmpeg (with the `ass` filter) on your PATH.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env      # then paste your free key from https://openrouter.ai/keys
 ```
@@ -24,22 +35,69 @@ cp .env.example .env      # then paste your free key from https://openrouter.ai/
 ```bash
 python -m clipper "https://www.youtube.com/watch?v=..."      # or a local file
 python -m clipper talk.mp4 --max-clips 8 --min-len 25 --max-len 55 --whisper small
-python -m clipper talk.mp4 --aspect 16:9 --no-captions
 python -m clipper talk.mp4 --reuse-transcript                 # skip re-transcribing
+```
+
+### Watermark (default: `clipsome`)
+
+```bash
+python -m clipper talk.mp4                                    # "clipsome", top-right
+python -m clipper talk.mp4 --watermark "mybrand"              # your text
+python -m clipper talk.mp4 --watermark-pos bottom-left --watermark-opacity 0.5
+python -m clipper talk.mp4 --no-watermark
+```
+
+Positions: `top-left top-center top-right bottom-left bottom-center bottom-right`.
+To change the default for every run, set `WATERMARK_TEXT=` in `.env` (empty = no watermark).
+
+### Captions
+
+```bash
+python -m clipper talk.mp4 --source-has-captions   # the video already has captions: don't add ours
+python -m clipper talk.mp4 --caption-position top  # bottom (default), middle or top
+python -m clipper talk.mp4 --no-captions
+```
+
+### Layout
+
+```bash
+python -m clipper call.mp4 --no-split              # never use the stacked two-person layout
+python -m clipper talk.mp4 --aspect 16:9           # no reframing, keep landscape
 ```
 
 Output goes to `./out`: `clips/*.mp4`, `plan.json` (why each clip was chosen), `transcript.json`.
 
-## Free-tier notes
+## Use it from code (for a future backend)
 
-- Free OpenRouter models are rate limited and change often. Edit `OPENROUTER_MODELS` in `.env` (comma-separated, tried in order). See https://openrouter.ai/collections/free-models.
-- Free-tier prompts may be logged by providers; don't use private footage.
-- Only the transcript text is sent to OpenRouter. Video and audio stay on your machine.
+```python
+from pathlib import Path
+from clipper.config import get_settings
+from clipper.pipeline import PipelineOptions, run_pipeline
+
+result = run_pipeline(
+    "talk.mp4",
+    PipelineOptions(out_dir=Path("out"), watermark_text="mybrand"),
+    get_settings(),
+    progress=lambda stage, message: print(stage, message),   # download/transcribe/plan/render/done
+)
+print(result.clips)   # [{"path", "title", "start", "end", "duration", "score", "reason"}, ...]
+```
+
+## Known limits
+
+- **Video-call detection is a heuristic** (divider + faces). It was tested on a simulated call built from sample footage, not a real recording. Tell me which app records your calls (Zoom, Meet, Riverside...) and share a short recording so it can be tuned.
+- **Speaker detection uses mouth movement**, so it can be fooled by head movement or a hand over the mouth.
+- **Stacked layout supports two windows side by side** (left/right), not top/bottom or 3+ people yet.
+- **Burned-in captions already in the source video cannot be removed.** Use `--source-has-captions`; a 16:9 to 9:16 crop also cuts the source's own text at the edges.
+- **Fast action** (flips, spins) can hide the face for a while; the crop then follows movement, which is rougher than face tracking.
+- Free OpenRouter models are rate limited and change often. Edit `OPENROUTER_MODELS` in `.env` (see https://openrouter.ai/collections/free-models).
+- Free-tier prompts may be logged by providers; don't use private footage. Only transcript text is sent; video and audio stay on your machine.
 - Use footage you have permission to use.
 
 ## Tests
 
 ```bash
-pytest
+pytest          # 60+ tests; the render tests are skipped if ffmpeg is missing
 ```
 
+The bundled face model is YuNet (MIT, see `clipper/models/YuNet-LICENSE`).

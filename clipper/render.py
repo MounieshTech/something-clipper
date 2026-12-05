@@ -1,16 +1,38 @@
-"""Cut a clip with FFmpeg: optional 9:16 face-following crop plus burned-in captions."""
+"""Render one clip with FFmpeg.
+
+The video is analysed once (analysis.py), planned (layout.py, tracking.py) and then
+drawn with a single filter graph: every layout segment is trimmed out, cropped or
+stacked, and the segments are joined and given captions and the watermark. Audio is
+copied straight from the source, so it can never go out of sync with the layout.
+"""
 
 from __future__ import annotations
 
 import json
 import statistics
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
+from clipper.analysis import Analysis, Sample, analyze
 from clipper.captions import build_ass
+from clipper.layout import Segment, plan_layout
 from clipper.planner import Clip
+from clipper.tracking import crop_x_expression, plan_crop
+from clipper.watermark import Watermark
 
 OUT_W, OUT_H = 1080, 1920
+SLOT_H = OUT_H // 2  # each person's window when stacked
+
+
+@dataclass
+class RenderOptions:
+    aspect: str = "9:16"
+    captions: bool = True
+    caption_position: str = "bottom"
+    watermark: Watermark | None = None
+    split_layout: bool = True  # allow the video-call stacked layout
+    save_layout_report: bool = True
 
 
 def probe_dimensions(video: Path) -> tuple[int, int]:
@@ -23,134 +45,181 @@ def probe_dimensions(video: Path) -> tuple[int, int]:
     return int(stream["width"]), int(stream["height"])
 
 
-# --------------------------------------------------------------------------
-# Face tracking (OpenCV Haar cascade: ships with opencv, no model download)
-# --------------------------------------------------------------------------
-def detect_face_centers(video: Path, start: float, end: float, fps: float = 2.0) -> list[tuple[float, float]]:
-    """Return [(t_relative_to_clip, face_center_x as 0..1 of frame width)]."""
-    import cv2
-
-    cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    cap = cv2.VideoCapture(str(video))
-    centers: list[tuple[float, float]] = []
-    try:
-        t = 0.0
-        while start + t < end:
-            cap.set(cv2.CAP_PROP_POS_MSEC, (start + t) * 1000)
-            ok, frame = cap.read()
-            if not ok:
-                break
-            h, w = frame.shape[:2]
-            scale = 640 / w if w > 640 else 1.0
-            small = cv2.resize(frame, (int(w * scale), int(h * scale))) if scale != 1.0 else frame
-            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-            faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(max(30, gray.shape[1] // 25),) * 2)
-            if len(faces):
-                x, _y, fw, fh = max(faces, key=lambda f: f[2] * f[3])
-                centers.append((t, (x + fw / 2) / gray.shape[1]))
-            t += 1.0 / fps
-    finally:
-        cap.release()
-    return centers
+def _even(v: float) -> int:
+    return int(v) - (int(v) % 2)
 
 
-def plan_crop_positions(
-    centers: list[tuple[float, float]],
-    duration: float,
-    src_w: int,
-    src_h: int,
-    window: float = 4.0,
-    hysteresis: float = 0.12,
-) -> tuple[int, int, list[tuple[float, int]]] | None:
-    """Decide the crop box. Returns (crop_w, crop_h, [(t_start, x)]) or None if the
-    source is already narrower than 9:16 and needs no crop."""
-    crop_h = src_h - (src_h % 2)
-    crop_w = int(crop_h * 9 / 16)
-    crop_w -= crop_w % 2
-    if crop_w >= src_w:
-        return None
-
-    max_x = src_w - crop_w
-    center_x = max_x // 2
-    positions: list[tuple[float, int]] = []
-    prev_x = center_x
-    t = 0.0
-    while t < duration:
-        in_window = [cx for (ct, cx) in centers if t <= ct < t + window]
-        if in_window:
-            target = int(statistics.median(in_window) * src_w - crop_w / 2)
-            target = max(0, min(max_x, target)) - (max(0, min(max_x, target)) % 2)
-        else:
-            target = prev_x
-        # Only move when the face has drifted far enough; avoids jitter.
-        x = target if abs(target - prev_x) > hysteresis * crop_w or not positions else prev_x
-        if not positions or x != positions[-1][1]:
-            positions.append((round(t, 3), x))
-        prev_x = x
-        t += window
-    if not positions:
-        positions = [(0.0, center_x)]
-    return crop_w, crop_h, positions
-
-
-def crop_x_expression(positions: list[tuple[float, int]]) -> str:
-    """Nested if(lt(t,T),x,...) expression for FFmpeg's crop filter."""
-    expr = str(positions[-1][1])
-    for i in range(len(positions) - 2, -1, -1):
-        expr = f"if(lt(t,{positions[i + 1][0]}),{positions[i][1]},{expr})"
-    return expr
+def portrait_crop_size(src_w: int, src_h: int) -> tuple[int, int] | None:
+    """Size of the 9:16 window inside the source, or None if the source is already that narrow."""
+    crop_h = _even(src_h)
+    crop_w = _even(crop_h * 9 / 16)
+    return None if crop_w >= src_w else (crop_w, crop_h)
 
 
 # --------------------------------------------------------------------------
-# Rendering
+# One segment -> filter chain
 # --------------------------------------------------------------------------
-def build_filter(
-    crop: tuple[int, int, list[tuple[float, int]]] | None, ass_name: str | None
-) -> str:
-    chain: list[str] = []
-    if crop is not None:
-        crop_w, crop_h, positions = crop
-        chain.append(f"crop=w={crop_w}:h={crop_h}:x='{crop_x_expression(positions)}':y=0")
-    if crop is not None:
-        chain.append(f"scale={OUT_W}:{OUT_H}:flags=lanczos")
-    if ass_name:
-        chain.append(f"ass={ass_name}")
-    return ",".join(chain) if chain else "null"
+def _trim(seg: Segment, whole_clip: bool) -> str:
+    if whole_clip:
+        return ""
+    return f"trim=start={seg.start:.3f}:end={seg.end:.3f},setpts=PTS-STARTPTS,"
 
 
+def _samples_in(analysis: Analysis, seg: Segment) -> list[Sample]:
+    inside = [s for s in analysis.samples if seg.start - 1e-6 <= s.t < seg.end]
+    if inside:
+        return inside
+    # a very short segment can fall between samples: use the nearest one
+    if analysis.samples:
+        return [min(analysis.samples, key=lambda s: abs(s.t - seg.start))]
+    return []
+
+
+def track_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) -> tuple[str, dict]:
+    src_w, src_h = analysis.src_w, analysis.src_h
+    crop_w, crop_h = portrait_crop_size(src_w, src_h)  # caller guarantees not None
+    half = src_w / 2
+    if seg.panel == "L":
+        region, min_x, max_x = (0.0, half), 0.0, max(0.0, half - crop_w)
+    elif seg.panel == "R":
+        region, min_x, max_x = (half, float(src_w)), half, max(half, src_w - crop_w)
+    else:
+        region, min_x, max_x = None, 0.0, float(src_w - crop_w)
+
+    samples = _samples_in(analysis, seg)
+    keyframes = plan_crop(samples, crop_w, min_x, max_x, region, t_offset=seg.start)
+    if not keyframes:
+        keyframes = [(0.0, (min_x + max_x) / 2)]
+    expr = crop_x_expression(keyframes)
+    chain = (
+        f"[0:v]{_trim(seg, whole_clip)}crop=w={crop_w}:h={crop_h}:x='{expr}':y=0,"
+        f"scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1[{label}]"
+    )
+    return chain, {"kind": "track", "panel": seg.panel, "keyframes": [(round(t, 3), round(x, 1)) for t, x in keyframes]}
+
+
+def stack_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) -> tuple[str, dict]:
+    src_w, src_h = analysis.src_w, analysis.src_h
+    half = src_w // 2
+    samples = _samples_in(analysis, seg)
+
+    def window(panel_x0: int, side: str) -> tuple[int, int, int, int]:
+        faces = []
+        for s in samples:
+            for f in s.faces:
+                if (f.cx < half) == (side == "L"):
+                    faces.append(f)
+        fx = statistics.median(f.cx for f in faces) if faces else panel_x0 + half / 2
+        fy = statistics.median(f.cy for f in faces) if faces else src_h / 2
+        # largest window with the slot's aspect ratio that fits inside the panel
+        cw, ch = half, half * SLOT_H / OUT_W
+        if ch > src_h:
+            ch, cw = src_h, src_h * OUT_W / SLOT_H
+        cw, ch = _even(cw), _even(ch)
+        x = min(max(fx - cw / 2, panel_x0), panel_x0 + half - cw)
+        y = min(max(fy - ch / 2, 0), src_h - ch)
+        return cw, ch, _even(x), _even(y)
+
+    lw, lh, lx, ly = window(0, "L")
+    rw, rh, rx, ry = window(half, "R")
+    chain = (
+        f"[0:v]{_trim(seg, whole_clip)}split=2[{label}a][{label}b];"
+        f"[{label}a]crop={lw}:{lh}:{lx}:{ly},scale={OUT_W}:{SLOT_H}:flags=lanczos[{label}t];"
+        f"[{label}b]crop={rw}:{rh}:{rx}:{ry},scale={OUT_W}:{SLOT_H}:flags=lanczos[{label}u];"
+        f"[{label}t][{label}u]vstack=inputs=2,setsar=1[{label}]"
+    )
+    return chain, {"kind": "stack", "left": [lx, ly, lw, lh], "right": [rx, ry, rw, rh]}
+
+
+def build_graph(
+    segments: list[Segment], analysis: Analysis, ass_name: str | None
+) -> tuple[str, list[dict]]:
+    """Whole filter graph, ending in the label [v]; plus a per-segment report."""
+    whole = len(segments) == 1
+    chains: list[str] = []
+    report: list[dict] = []
+    labels: list[str] = []
+    for i, seg in enumerate(segments):
+        label = f"s{i}"
+        builder = stack_chain if seg.kind == "stack" else track_chain
+        chain, info = builder(seg, analysis, label, whole)
+        info.update({"start": round(seg.start, 3), "end": round(seg.end, 3)})
+        chains.append(chain)
+        report.append(info)
+        labels.append(f"[{label}]")
+
+    joined = labels[0] if whole else "".join(labels) + f"concat=n={len(labels)}:v=1:a=0"
+    if whole:
+        # rename the single segment label to the next stage
+        chains[0] = chains[0][: chains[0].rindex("[")] + "[vc]"
+        tail = ""
+    else:
+        tail = f";{joined}[vc]"
+    graph = ";".join(chains) + tail
+    graph += f";[vc]ass={ass_name}[v]" if ass_name else ";[vc]null[v]"
+    return graph, report
+
+
+def passthrough_graph(ass_name: str | None) -> str:
+    return f"[0:v]ass={ass_name}[v]" if ass_name else "[0:v]null[v]"
+
+
+# --------------------------------------------------------------------------
+# Public entry point
+# --------------------------------------------------------------------------
 def render_clip(
     video: Path,
     clip: Clip,
     words: list[dict],
     out_path: Path,
-    aspect: str = "9:16",
-    captions: bool = True,
+    options: RenderOptions | None = None,
+    analysis: Analysis | None = None,
 ) -> Path:
+    opts = options or RenderOptions()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     src_w, src_h = probe_dimensions(video)
 
-    crop = None
-    out_w, out_h = src_w, src_h
-    if aspect == "9:16":
-        centers = detect_face_centers(video, clip.start, clip.end)
-        crop = plan_crop_positions(centers, clip.duration, src_w, src_h)
-        out_w, out_h = (OUT_W, OUT_H) if crop is not None else (src_w, src_h)
-        if crop is None:  # already portrait: just scale
-            out_w, out_h = src_w, src_h
+    crop_size = portrait_crop_size(src_w, src_h) if opts.aspect == "9:16" else None
+    report: dict = {"aspect": opts.aspect, "source": [src_w, src_h]}
+
+    segments: list[Segment] = []
+    if crop_size is not None:
+        if analysis is None:
+            analysis = analyze(video, clip.start, clip.end)
+        segments, layout_info = plan_layout(analysis, allow_split=opts.split_layout)
+        out_w, out_h = OUT_W, OUT_H
+        report.update(layout_info)
+    else:
+        out_w, out_h = src_w, src_h  # landscape output, or already portrait: no reframing
+        report["video_call"] = False
 
     ass_name = None
-    if captions and words:
+    use_captions = opts.captions and bool(words)
+    if use_captions or opts.watermark is not None:
         ass_path = out_path.with_suffix(".ass")
-        ass_path.write_text(build_ass(words, clip.start, clip.end, out_w, out_h), encoding="utf-8")
+        ass_path.write_text(
+            build_ass(words if use_captions else [], clip.start, clip.end, out_w, out_h,
+                      caption_position=opts.caption_position, watermark=opts.watermark),
+            encoding="utf-8",
+        )
         ass_name = ass_path.name  # ffmpeg runs in this folder: avoids filter-path escaping
+
+    if crop_size is not None:
+        graph, seg_report = build_graph(segments, analysis, ass_name)
+        report["render"] = seg_report
+    else:
+        graph = passthrough_graph(ass_name)
 
     cmd = [
         "ffmpeg", "-y", "-ss", f"{clip.start:.3f}", "-i", str(video.resolve()),
-        "-t", f"{clip.duration:.3f}", "-vf", build_filter(crop, ass_name),
+        "-t", f"{clip.duration:.3f}", "-filter_complex", graph,
+        "-map", "[v]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out_path.resolve()),
     ]
     result = subprocess.run(cmd, cwd=out_path.parent, capture_output=True, text=True)
     if result.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {result.stderr[-600:]}")
+        raise RuntimeError(f"ffmpeg failed: {result.stderr[-800:]}")
+    if opts.save_layout_report:
+        out_path.with_suffix(".layout.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return out_path

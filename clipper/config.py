@@ -30,6 +30,7 @@ class Settings:
     api_key: str = ""
     models: list[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
     whisper_model: str = "base"
+    watermark_text: str = "clipsome"
     base_url: str = "https://openrouter.ai/api/v1"
 
 
@@ -40,4 +41,5 @@ def get_settings() -> Settings:
         api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
         models=models or list(DEFAULT_MODELS),
         whisper_model=os.environ.get("WHISPER_MODEL", "base").strip() or "base",
+        watermark_text=os.environ.get("WATERMARK_TEXT", "clipsome").strip(),
     )
