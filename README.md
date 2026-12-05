@@ -1,4 +1,4 @@
-# something-clipper
+# something-clipper (ClipSome)
 
 AI Video Clipper built with **Matt Pocock's AI SDLC** (PRD + tracer-bullet vertical slices + tight verification loops):
 
