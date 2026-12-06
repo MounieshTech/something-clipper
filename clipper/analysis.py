@@ -23,6 +23,7 @@ class Face:
     h: float
     score: float
     mouth: float = 0.0  # frame-to-frame change around the mouth (speaking proxy)
+    track: int = -1  # same person keeps the same id between samples (see speaker.assign_tracks)
 
     @property
     def area(self) -> float:
@@ -37,6 +38,9 @@ class Sample:
     motion_energy: float = 0.0
     cut: bool = False  # scene cut between the previous sample and this one
     seam: float = 0.0  # strength of a vertical divider near the middle (video call)
+    audio: float = 0.0  # loudness of the audio, about 1 for the loud parts
+    speech: bool = False  # someone is speaking (from the transcript's word times)
+    speaker: int | None = None  # track id of the face that is speaking, None if nobody
 
 
 @dataclass
@@ -105,8 +109,14 @@ def _mouth_motion(prev_gray, gray, landmarks, scale_to_small: float) -> float:
     return float(np.abs(a - b).mean())
 
 
-def analyze(video: Path, start: float, end: float, fps: float = 8.0, cut_threshold: float = 38.0) -> Analysis:
-    """Sample [start, end] of the video and describe each sample."""
+def analyze(
+    video: Path, start: float, end: float, fps: float = 8.0, cut_threshold: float = 38.0,
+    words: list[dict] | None = None,
+) -> Analysis:
+    """Sample [start, end] of the video and describe each sample.
+
+    `words` (transcript words with absolute times) tell us when someone is speaking; with
+    them and the audio, each sample also gets the face track that is speaking."""
     import cv2
     import numpy as np
 
@@ -170,4 +180,35 @@ def analyze(video: Path, start: float, end: float, fps: float = 8.0, cut_thresho
             t += 1.0 / fps
     finally:
         cap.release()
+    attach_speakers(samples, src_w, video, start, end, fps, words)
     return Analysis(src_w=src_w, src_h=src_h, duration=duration, samples=samples)
+
+
+def attach_speakers(
+    samples: list[Sample], src_w: float, video: Path, start: float, end: float, fps: float,
+    words: list[dict] | None,
+) -> None:
+    """Fill in face tracks, audio loudness, speech flags and the speaking track per sample."""
+    from clipper.speaker import (
+        assign_tracks, audio_envelope, drop_stale_speakers, energy_speech, pick_speakers, speech_mask,
+    )
+
+    track_count = assign_tracks(samples, src_w)
+    env = audio_envelope(video, start, end, fps)
+    if not env or not samples:
+        return  # no audio: nobody is "speaking"; the caller falls back to the largest face
+    for i, s in enumerate(samples):
+        s.audio = env[i] if i < len(env) else 0.0
+    times = [s.t for s in samples]
+    speech = speech_mask(times, words, start) if words else energy_speech([s.audio for s in samples])
+    for s, flag in zip(samples, speech):
+        s.speech = flag
+    if track_count == 0:
+        return
+    signals = {tid: [0.0] * len(samples) for tid in range(track_count)}
+    for i, s in enumerate(samples):
+        for f in s.faces:
+            signals[f.track][i] = max(signals[f.track][i], f.mouth)
+    for s, who in zip(samples, pick_speakers(signals, [s.audio for s in samples], speech, fps)):
+        s.speaker = who
+    drop_stale_speakers(samples)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -27,5 +28,15 @@ def fetch_source(source: str, workdir: Path) -> Path:
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(source, download=True)
         path = Path(ydl.prepare_filename(info))
+    _save_info(info, workdir)
     merged = path.with_suffix(".mp4")
     return merged if merged.exists() else path
+
+
+def _save_info(info: dict, workdir: Path) -> None:
+    """Keep the video's title, channel and description: context that helps pick better clips."""
+    try:
+        keep = {k: info.get(k) for k in ("title", "uploader", "channel", "description", "duration")}
+        (workdir / "info.json").write_text(json.dumps(keep, ensure_ascii=False), encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        pass

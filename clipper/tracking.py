@@ -19,19 +19,28 @@ def choose_target(
     region: tuple[float, float] | None = None,
     prev: float | None = None,
     allow_motion: bool = True,
+    focus: str = "speaker",
 ) -> float | None:
     """Where the window should be centred for this sample, or None if nothing to follow.
 
-    Order: face(s) first; if two or more faces fit inside one window, centre the pair;
-    otherwise follow the largest face (sticking with the previous one to avoid flicker);
-    with no face, follow where the movement is."""
+    focus="speaker" (default): centre the person who is speaking; if nobody is speaking,
+    the largest face. focus="pair": centre two or more faces together when they fit in one
+    window. With no face at all, follow where the movement is."""
     lo, hi = region if region else (float("-inf"), float("inf"))
     faces = [f for f in sample.faces if lo <= f.cx <= hi]
     if faces:
-        left = min(f.cx - f.w / 2 for f in faces)
-        right = max(f.cx + f.w / 2 for f in faces)
-        if len(faces) >= 2 and right - left <= crop_w * 0.85:
-            return (left + right) / 2
+        if focus == "speaker":
+            if sample.speaker is not None:
+                talking = [f for f in faces if f.track == sample.speaker]
+                if talking:
+                    return max(talking, key=lambda f: f.area).cx
+                if region is None:
+                    return None  # the speaker's face is missing for a moment: hold, do not jump to the listener
+        else:
+            left = min(f.cx - f.w / 2 for f in faces)
+            right = max(f.cx + f.w / 2 for f in faces)
+            if len(faces) >= 2 and right - left <= crop_w * 0.85:
+                return (left + right) / 2
 
         def weight(f: Face) -> float:
             w = f.area * f.score
@@ -48,7 +57,7 @@ def choose_target(
 
 def build_targets(
     samples: list[Sample], crop_w: float, region: tuple[float, float] | None = None,
-    face_hold: float = FACE_HOLD_SECONDS,
+    face_hold: float = FACE_HOLD_SECONDS, focus: str = "speaker",
 ) -> list[float | None]:
     """One target per sample. Faces win; when a face disappears we keep the last position
     for `face_hold` seconds (a blink, a turned head, a motion blur) and only then follow
@@ -57,11 +66,11 @@ def build_targets(
     prev: float | None = None
     last_face_t: float | None = None
     for s in samples:
-        tgt = choose_target(s, crop_w, region, prev, allow_motion=False)
+        tgt = choose_target(s, crop_w, region, prev, allow_motion=False, focus=focus)
         if tgt is not None:
             last_face_t = s.t
         elif last_face_t is None or s.t - last_face_t > face_hold:
-            tgt = choose_target(s, crop_w, region, prev, allow_motion=True)
+            tgt = choose_target(s, crop_w, region, prev, allow_motion=True, focus=focus)
         targets.append(tgt)
         if tgt is not None:
             prev = tgt
@@ -210,6 +219,7 @@ def plan_crop(
     max_x: float,
     region: tuple[float, float] | None = None,
     t_offset: float = 0.0,
+    focus: str = "speaker",
 ) -> list[tuple[float, float]]:
     """Keyframes (time, crop x) for a run of samples. t_offset is subtracted from the
     times, so the expression can use time relative to a segment start."""
@@ -217,7 +227,7 @@ def plan_crop(
         return []
     times = [s.t - t_offset for s in samples]
     cuts = [s.cut for s in samples]
-    targets = build_targets(samples, crop_w, region)
+    targets = build_targets(samples, crop_w, region, focus=focus)
     xs = smooth_path(times, targets, cuts, crop_w, min_x, max_x)
     t2, x2, c2 = with_cut_steps(times, xs, cuts)
     tolerance = 4.0

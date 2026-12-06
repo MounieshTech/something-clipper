@@ -126,3 +126,11 @@ pytest          # 80+ tests; the render tests are skipped if ffmpeg is missing
 ```
 
 The bundled face model is YuNet (MIT, see `clipper/models/YuNet-LICENSE`).
+
+
+## Updates in this version
+- **Speaker-first centring** (`--focus speaker`, default): voice activity + mouth movement pick who is talking; the largest face is used when nobody is. `--focus pair` keeps the old behaviour.
+- **More clips, no repeats**: the video is planned in ~6-minute windows; clip count is automatic (`--max-clips` overrides); already-used moments are removed from later rounds.
+- **Cleaner clips**: sentence snapping, sponsor/intro rules, and a separate AI review pass (`REVIEW_MODELS`, `--min-score`, `--no-review`).
+- **Burned-in subtitles**: detected with RapidOCR (CPU) and covered with a black box (`--subtitles auto|keep|off`). They cannot truly be removed, only hidden; our captions are drawn on top.
+- Requirements changed: `opencv-python>=4.10,<5` (not headless) and `rapidocr-onnxruntime`; reinstall with `pip install -r requirements.txt`.

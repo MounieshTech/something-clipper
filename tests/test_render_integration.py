@@ -114,7 +114,7 @@ def test_pipeline_end_to_end_with_fakes(wide_video, tmp_path, monkeypatch):
     monkeypatch.setattr(clipper.planner, "plan_clips", lambda *a, **k: [clip(0, 6)])
 
     stages = []
-    opts = PipelineOptions(out_dir=tmp_path / "out", watermark_text="mybrand")
+    opts = PipelineOptions(out_dir=tmp_path / "out", watermark_text="mybrand", subtitles="off")
     result = run_pipeline("x.mp4", opts, Settings(api_key="k"), lambda stage, msg: stages.append(stage))
 
     assert stages == ["download", "transcribe", "plan", "render", "done"]

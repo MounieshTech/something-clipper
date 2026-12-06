@@ -39,7 +39,9 @@ class PipelineOptions:
     aspect: str = "9:16"
     min_len: float = 20.0
     max_len: float = 60.0
-    max_clips: int = 5
+    max_clips: int | None = None  # None: automatic, about one clip per 4 minutes of video
+    min_score: float = 6.0  # quality bar (0-10) a clip must reach after review
+    review: bool = True  # have a second model review the chosen clips
     language: str | None = None
     reuse_transcript: bool = False
     captions: bool = True
@@ -48,6 +50,8 @@ class PipelineOptions:
     watermark_position: str = "top-right"
     watermark_opacity: float = 0.7
     split_layout: bool = True
+    focus: str = "speaker"  # "speaker" or "pair"
+    subtitles: str = "auto"  # "auto": find and cover burned-in subtitles; "keep"/"off": leave the picture alone
 
 
 @dataclass
@@ -86,6 +90,8 @@ class ClipSession:
         self.video: Path | None = None
         self.transcript: dict | None = None
         self.clips: list[dict] = []  # every clip made in this session, all rounds
+        self.context = ""  # title / channel / description of the video, if we have them
+        self._sub_regions: list | None = None  # burned-in subtitle bands (found once)
 
     # ---- one-time preparation -------------------------------------------------
     def prepare(self) -> None:
@@ -104,6 +110,43 @@ class ClipSession:
             self._say("transcribe", f"Transcribing locally (whisper '{self.settings.whisper_model}')")
             self.transcript = transcribe(self.video, self.work, self.settings.whisper_model, self.options.language)
             save_transcript(self.transcript, transcript_path)
+        self.context = self._load_context()
+
+    def _load_context(self) -> str:
+        info_path = self.work / "info.json"
+        if not info_path.is_file():
+            return ""
+        try:
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        lines = []
+        if info.get("title"):
+            lines.append(f"Title: {info['title']}")
+        channel = info.get("channel") or info.get("uploader")
+        if channel:
+            lines.append(f"Channel: {channel}")
+        if info.get("description"):
+            lines.append(f"Description: {str(info['description'])[:900]}")
+        return "\n".join(lines)
+
+    def _subtitle_regions(self) -> list:
+        """Burned-in subtitle bands, found once per video. Never fatal: no OCR means no covering."""
+        if self.options.subtitles != "auto" or self.options.aspect != "9:16":
+            return []
+        if self._sub_regions is None:
+            from clipper.subtitles import detect_burned_in
+
+            try:
+                duration = float(self.transcript["segments"][-1]["end"]) if self.transcript["segments"] else 0.0
+                self._sub_regions = detect_burned_in(
+                    self.video, duration, progress=lambda m: self._say("plan", m))
+            except Exception as exc:  # missing rapidocr, unreadable video...
+                self._say("plan", f"Skipping subtitle check ({exc})")
+                self._sub_regions = []
+            if self._sub_regions:
+                self._say("plan", f"Hiding {len(self._sub_regions)} burned-in subtitle area(s)")
+        return self._sub_regions
 
     # ---- a round of clips -------------------------------------------------------
     def _next_clip_number(self) -> int:
@@ -131,7 +174,8 @@ class ClipSession:
         planned = plan_clips(
             self.transcript["segments"], self.settings,
             min_len=opts.min_len, max_len=opts.max_len, max_clips=opts.max_clips,
-            exclude=used or None,
+            exclude=used or None, context=self.context, min_score=opts.min_score, review=opts.review,
+            log=lambda message: self._say("plan", message),
         )
         if not planned:
             raise NoClipsFound(
@@ -139,6 +183,7 @@ class ClipSession:
                 if not self.clips else "No more suitable clips found in this video."
             )
 
+        cover = self._subtitle_regions()
         wm_text = self.settings.watermark_text if opts.watermark_text is None else opts.watermark_text
         render_opts = RenderOptions(
             aspect=opts.aspect,
@@ -146,6 +191,8 @@ class ClipSession:
             caption_position=opts.caption_position,
             watermark=make_watermark(wm_text, opts.watermark_position, opts.watermark_opacity),
             split_layout=opts.split_layout,
+            focus=opts.focus,
+            cover_regions=cover,
         )
         all_words = [w for seg in self.transcript["segments"] for w in seg["words"]]
 
@@ -189,7 +236,7 @@ class ClipSession:
         if self.video is not None and _is_inside(self.video, self.work):
             remove(self.video)
         if self.work.is_dir():
-            for pattern in ("source.*", "*.part", "*.ytdl", "audio.wav"):
+            for pattern in ("source.*", "*.part", "*.ytdl", "audio.wav", "info.json"):
                 for f in self.work.glob(pattern):
                     remove(f)
             try:

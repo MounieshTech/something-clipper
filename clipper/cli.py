@@ -22,7 +22,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--aspect", choices=["9:16", "16:9"], default="9:16")
     p.add_argument("--min-len", type=float, default=20.0, help="Minimum clip seconds")
     p.add_argument("--max-len", type=float, default=60.0, help="Maximum clip seconds")
-    p.add_argument("--max-clips", type=int, default=5)
+    p.add_argument("--max-clips", type=int, default=None,
+                   help="Most clips per round (default: automatic, about one per 4 minutes of video)")
+    p.add_argument("--min-score", type=float, default=6.0,
+                   help="Quality bar 0-10 a clip must reach after review (default 6; higher = fewer, better clips)")
+    p.add_argument("--no-review", action="store_true", help="Skip the AI review of chosen clips (faster)")
     p.add_argument("--whisper", default=None, help="Whisper size: tiny/base/small/medium")
     p.add_argument("--language", default=None, help="Force transcript language, e.g. en")
     p.add_argument("--reuse-transcript", action="store_true", help="Skip transcription if transcript.json exists")
@@ -47,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Ask about more clips, but never delete the source video, transcript or plan")
 
     lay = p.add_argument_group("layout")
+    lay.add_argument("--focus", choices=["speaker", "pair"], default="speaker",
+                     help="speaker: centre whoever is talking (largest face when nobody is); "
+                          "pair: centre two nearby faces together")
+    lay.add_argument("--subtitles", choices=["auto", "keep", "off"], default="auto",
+                     help="auto: detect subtitles burned into the source and hide them (default); "
+                          "keep/off: leave the picture as it is")
     lay.add_argument("--no-split", action="store_true",
                      help="Never use the stacked two-person layout for video calls")
     return p
@@ -71,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
         min_len=args.min_len,
         max_len=args.max_len,
         max_clips=args.max_clips,
+        min_score=args.min_score,
+        review=not args.no_review,
         language=args.language,
         reuse_transcript=args.reuse_transcript,
         captions=not (args.no_captions or args.source_has_captions),
@@ -79,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
         watermark_position=args.watermark_pos,
         watermark_opacity=args.watermark_opacity,
         split_layout=not args.no_split,
+        focus=args.focus,
+        subtitles=args.subtitles,
     )
 
     steps = {"download": "1/4", "transcribe": "2/4", "plan": "3/4", "render": "4/4", "done": "Done"}

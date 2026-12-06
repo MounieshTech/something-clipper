@@ -29,6 +29,7 @@ def load_env(path: str | Path = ".env") -> None:
 class Settings:
     api_key: str = ""
     models: list[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
+    review_models: list[str] = field(default_factory=list)  # empty: use the picking models, reversed
     whisper_model: str = "base"
     watermark_text: str = "clipsome"
     base_url: str = "https://openrouter.ai/api/v1"
@@ -37,9 +38,11 @@ class Settings:
 def get_settings() -> Settings:
     load_env()
     models = [m.strip() for m in os.environ.get("OPENROUTER_MODELS", "").split(",") if m.strip()]
+    review = [m.strip() for m in os.environ.get("REVIEW_MODELS", "").split(",") if m.strip()]
     return Settings(
         api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
         models=models or list(DEFAULT_MODELS),
+        review_models=review,
         whisper_model=os.environ.get("WHISPER_MODEL", "base").strip() or "base",
         watermark_text=os.environ.get("WATERMARK_TEXT", "clipsome").strip(),
     )

@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 import statistics
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from clipper.analysis import Analysis, Sample, analyze
 from clipper.captions import build_ass
 from clipper.layout import Segment, plan_layout
 from clipper.planner import Clip
+from clipper.subtitles import cover_filters
 from clipper.tracking import crop_x_expression, plan_crop
 from clipper.watermark import Watermark
 
@@ -32,6 +33,8 @@ class RenderOptions:
     caption_position: str = "bottom"
     watermark: Watermark | None = None
     split_layout: bool = True  # allow the video-call stacked layout
+    focus: str = "speaker"  # "speaker": centre who is talking; "pair": centre two faces together
+    cover_regions: list = field(default_factory=list)  # burned-in subtitle bands to hide
     save_layout_report: bool = True
 
 
@@ -75,7 +78,9 @@ def _samples_in(analysis: Analysis, seg: Segment) -> list[Sample]:
     return []
 
 
-def track_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) -> tuple[str, dict]:
+def track_chain(
+    seg: Segment, analysis: Analysis, label: str, whole_clip: bool, focus: str = "speaker", cover: str = ""
+) -> tuple[str, dict]:
     src_w, src_h = analysis.src_w, analysis.src_h
     crop_w, crop_h = portrait_crop_size(src_w, src_h)  # caller guarantees not None
     half = src_w / 2
@@ -87,18 +92,18 @@ def track_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) 
         region, min_x, max_x = None, 0.0, float(src_w - crop_w)
 
     samples = _samples_in(analysis, seg)
-    keyframes = plan_crop(samples, crop_w, min_x, max_x, region, t_offset=seg.start)
+    keyframes = plan_crop(samples, crop_w, min_x, max_x, region, t_offset=seg.start, focus=focus)
     if not keyframes:
         keyframes = [(0.0, (min_x + max_x) / 2)]
     expr = crop_x_expression(keyframes)
     chain = (
-        f"[0:v]{_trim(seg, whole_clip)}crop=w={crop_w}:h={crop_h}:x='{expr}':y=0,"
+        f"[0:v]{_trim(seg, whole_clip)}{cover}crop=w={crop_w}:h={crop_h}:x='{expr}':y=0,"
         f"scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1[{label}]"
     )
     return chain, {"kind": "track", "panel": seg.panel, "keyframes": [(round(t, 3), round(x, 1)) for t, x in keyframes]}
 
 
-def stack_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) -> tuple[str, dict]:
+def stack_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool, cover: str = "") -> tuple[str, dict]:
     src_w, src_h = analysis.src_w, analysis.src_h
     half = src_w // 2
     samples = _samples_in(analysis, seg)
@@ -123,7 +128,7 @@ def stack_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) 
     lw, lh, lx, ly = window(0, "L")
     rw, rh, rx, ry = window(half, "R")
     chain = (
-        f"[0:v]{_trim(seg, whole_clip)}split=2[{label}a][{label}b];"
+        f"[0:v]{_trim(seg, whole_clip)}{cover}split=2[{label}a][{label}b];"
         f"[{label}a]crop={lw}:{lh}:{lx}:{ly},scale={OUT_W}:{SLOT_H}:flags=lanczos[{label}t];"
         f"[{label}b]crop={rw}:{rh}:{rx}:{ry},scale={OUT_W}:{SLOT_H}:flags=lanczos[{label}u];"
         f"[{label}t][{label}u]vstack=inputs=2,setsar=1[{label}]"
@@ -132,7 +137,7 @@ def stack_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool) 
 
 
 def build_graph(
-    segments: list[Segment], analysis: Analysis, ass_name: str | None
+    segments: list[Segment], analysis: Analysis, ass_name: str | None, focus: str = "speaker", cover: str = ""
 ) -> tuple[str, list[dict]]:
     """Whole filter graph, ending in the label [v]; plus a per-segment report."""
     whole = len(segments) == 1
@@ -141,8 +146,10 @@ def build_graph(
     labels: list[str] = []
     for i, seg in enumerate(segments):
         label = f"s{i}"
-        builder = stack_chain if seg.kind == "stack" else track_chain
-        chain, info = builder(seg, analysis, label, whole)
+        if seg.kind == "stack":
+            chain, info = stack_chain(seg, analysis, label, whole, cover)
+        else:
+            chain, info = track_chain(seg, analysis, label, whole, focus, cover)
         info.update({"start": round(seg.start, 3), "end": round(seg.end, 3)})
         chains.append(chain)
         report.append(info)
@@ -160,8 +167,9 @@ def build_graph(
     return graph, report
 
 
-def passthrough_graph(ass_name: str | None) -> str:
-    return f"[0:v]ass={ass_name}[v]" if ass_name else "[0:v]null[v]"
+def passthrough_graph(ass_name: str | None, cover: str = "") -> str:
+    tail = f"ass={ass_name}" if ass_name else "null"
+    return f"[0:v]{cover}{tail}[v]"
 
 
 def ffmpeg_failure_message(stderr: str, log_path: Path) -> str:
@@ -193,7 +201,7 @@ def render_clip(
     segments: list[Segment] = []
     if crop_size is not None:
         if analysis is None:
-            analysis = analyze(video, clip.start, clip.end)
+            analysis = analyze(video, clip.start, clip.end, words=words)
         segments, layout_info = plan_layout(analysis, allow_split=opts.split_layout)
         out_w, out_h = OUT_W, OUT_H
         report.update(layout_info)
@@ -213,10 +221,14 @@ def render_clip(
         ass_name = ass_path.name  # ffmpeg runs in this folder: avoids filter-path escaping
 
     if crop_size is not None:
-        graph, seg_report = build_graph(segments, analysis, ass_name)
+        graph, seg_report = build_graph(
+            segments, analysis, ass_name, opts.focus,
+            cover_filters(opts.cover_regions, src_w, src_h) if opts.cover_regions else "",
+        )
         report["render"] = seg_report
     else:
-        graph = passthrough_graph(ass_name)
+        graph = passthrough_graph(
+            ass_name, cover_filters(opts.cover_regions, src_w, src_h) if opts.cover_regions else "")
 
     cmd = [
         "ffmpeg", "-y", "-ss", f"{clip.start:.3f}", "-i", str(video.resolve()),

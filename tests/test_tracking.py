@@ -23,8 +23,8 @@ def test_follows_single_face():
     assert choose_target(sample(0, [face(900)]), CROP_W) == 900
 
 
-def test_two_close_faces_are_centred_together():
-    tgt = choose_target(sample(0, [face(800), face(1000)]), CROP_W)
+def test_two_close_faces_are_centred_together_in_pair_mode():
+    tgt = choose_target(sample(0, [face(800), face(1000)]), CROP_W, focus="pair")
     assert tgt == 900  # both fit inside one window
 
 

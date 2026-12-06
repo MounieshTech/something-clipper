@@ -108,6 +108,29 @@ def speaker_per_sample(analysis: Analysis, margin: float = 1.25, window: int = 5
     return speakers
 
 
+def call_speakers(analysis: Analysis) -> list[str]:
+    """"L" or "R" for every sample. Uses the voice (loudness + speech timing) matched with each
+    window's mouth movement when the clip has audio; otherwise mouth movement alone."""
+    from clipper.speaker import pick_speakers
+
+    samples = analysis.samples
+    if not any(s.audio > 0 for s in samples):
+        return speaker_per_sample(analysis)
+    signals = {"L": [0.0] * len(samples), "R": [0.0] * len(samples)}
+    for i, s in enumerate(samples):
+        a, b = panel_faces(s, analysis.src_w)
+        signals["L"][i] = a.mouth if a else 0.0
+        signals["R"][i] = b.mouth if b else 0.0
+    picked = pick_speakers(signals, [s.audio for s in samples], [s.speech for s in samples])
+    fallback = speaker_per_sample(analysis)
+    out: list[str] = []
+    last = None
+    for i, who in enumerate(picked):
+        last = who or last or fallback[i]
+        out.append(last)
+    return out
+
+
 # --------------------------------------------------------------------------
 # Plan segments
 # --------------------------------------------------------------------------
@@ -176,7 +199,7 @@ def plan_call_layout(
 def plan_layout(analysis: Analysis, allow_split: bool = True) -> tuple[list[Segment], dict]:
     """Segments for the whole clip, plus a small report for debugging."""
     if allow_split and is_video_call(analysis):
-        speakers = speaker_per_sample(analysis)
+        speakers = call_speakers(analysis)
         times = [s.t for s in analysis.samples]
         segments = plan_call_layout(times, speakers, analysis.duration)
         return segments, {"video_call": True, "segments": [s.to_dict() for s in segments]}
