@@ -35,6 +35,14 @@ class Settings:
     watermark_text: str = "clipsome"
     base_url: str = "https://openrouter.ai/api/v1"
 
+    def models_for(self, role: str) -> list[str]:
+        """Return the model preference list for a pipeline role ('analysis', 'review', 'pick')."""
+        if role == "analysis":
+            return list(self.analysis_models or self.models)
+        if role == "review":
+            return list(self.review_models or reversed(self.models))
+        return list(self.models)
+
 
 def get_settings() -> Settings:
     load_env()

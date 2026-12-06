@@ -16,7 +16,7 @@ from pathlib import Path
 
 from clipper.analysis import Analysis, Sample, analyze
 from clipper.captions import build_ass
-from clipper.layout import Segment, plan_layout
+from clipper.layout import Segment, plan_layout, validate_layout
 from clipper.planner import Clip
 from clipper.subtitles import cover_filters
 from clipper.tracking import crop_x_expression, plan_crop
@@ -245,6 +245,8 @@ def render_clip(
         if analysis is None:
             analysis = analyze(video, clip.start, clip.end, words=words)
         segments, layout_info = plan_layout(analysis, allow_split=opts.split_layout)
+        layout_warnings = validate_layout(segments, analysis.src_w, crop_size[0])
+        layout_info["warnings"] = layout_warnings
         out_w, out_h = OUT_W, OUT_H
         report.update(layout_info)
     else:

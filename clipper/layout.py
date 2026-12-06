@@ -244,3 +244,41 @@ def plan_layout(analysis: Analysis, allow_split: bool = True) -> tuple[list[Segm
         return segments, {"video_call": True, "segments": [s.to_dict() for s in segments]}
     segments = [Segment(0.0, analysis.duration, "track", None)]
     return segments, {"video_call": False, "segments": [s.to_dict() for s in segments]}
+
+
+def validate_layout(
+    segments: list[Segment],
+    src_w: int,
+    crop_w: int,
+    max_pan_px_s: float | None = None,
+) -> list[str]:
+    """Deterministic Layout & Framing Director gate.
+
+    Checks for flicker segments (< 0.25s), out-of-bounds crop x coordinates,
+    and excessive whip-pan speeds on non-cut steps (dt >= 0.01s).
+    """
+    warnings: list[str] = []
+    max_x = max(0, src_w - crop_w)
+    pan_limit = max_pan_px_s if max_pan_px_s is not None else 1.25 * crop_w
+
+    for i, seg in enumerate(segments):
+        if seg.end - seg.start < 0.25:
+            warnings.append(
+                f"Segment {i} ({seg.kind}) duration {seg.end - seg.start:.3f}s < 0.25s flicker guard"
+            )
+        path = getattr(seg, "path", None) or []
+        for t, x in path:
+            if x < 0 or x > max_x:
+                warnings.append(
+                    f"Segment {i} ({seg.kind}) at t={t:.2f}s has out-of-bounds x={x:.1f} (valid [0, {max_x}])"
+                )
+        for (t0, x0), (t1, x1) in zip(path, path[1:]):
+            dt = t1 - t0
+            if dt >= 0.01:
+                speed = abs(x1 - x0) / dt
+                if speed > pan_limit:
+                    warnings.append(
+                        f"Segment {i} ({seg.kind}) whip-pan {speed:.1f} px/s > {pan_limit:.1f} px/s "
+                        f"between t={t0:.2f}s and t={t1:.2f}s"
+                    )
+    return warnings

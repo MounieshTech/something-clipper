@@ -128,3 +128,29 @@ def test_facecam_not_used_when_splitting_is_off_or_face_is_big_or_moves():
 def test_centre_face_is_not_a_facecam():
     from clipper.layout import detect_facecam
     assert detect_facecam(analysis([cam_sample(i * 0.125, x=960, y=540) for i in range(40)], 5.0)) is None
+
+
+def test_validate_layout_valid():
+    from clipper.layout import Segment, validate_layout
+    seg = Segment(0.0, 2.0, "track", None)
+    seg.path = [(0.0, 100.0), (1.0, 200.0), (2.0, 300.0)]
+    assert validate_layout([seg], src_w=1920, crop_w=608) == []
+
+
+def test_validate_layout_out_of_bounds_x():
+    from clipper.layout import Segment, validate_layout
+    seg = Segment(0.0, 1.0, "track", None)
+    seg.path = [(0.0, -5.0), (1.0, 1400.0)]
+    warnings = validate_layout([seg], src_w=1920, crop_w=608)
+    assert len(warnings) >= 2
+    assert any("out-of-bounds" in w for w in warnings)
+
+
+def test_validate_layout_whip_pan_and_flicker():
+    from clipper.layout import Segment, validate_layout
+    flicker = Segment(0.0, 0.1, "track", None)
+    whip = Segment(0.1, 1.1, "track", None)
+    whip.path = [(0.1, 0.0), (0.2, 500.0)]  # 5000 px/s >> 1.25 * 608
+    warnings = validate_layout([flicker, whip], src_w=1920, crop_w=608)
+    assert any("flicker guard" in w for w in warnings)
+    assert any("whip-pan" in w for w in warnings)

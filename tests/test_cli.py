@@ -20,3 +20,17 @@ def test_watermark_options():
 def test_caption_and_layout_options():
     a = parse("--source-has-captions", "--caption-position", "top", "--no-split")
     assert a.source_has_captions and a.caption_position == "top" and a.no_split
+
+
+def test_settings_models_for():
+    from clipper.config import Settings
+    s = Settings(models=["m1", "m2"], review_models=[], analysis_models=[])
+    assert s.models_for("pick") == ["m1", "m2"]
+    assert s.models_for("other") == ["m1", "m2"]
+    assert s.models_for("analysis") == ["m1", "m2"]
+    assert s.models_for("review") == ["m2", "m1"]
+
+    s2 = Settings(models=["m1", "m2"], review_models=["r1"], analysis_models=["a1"])
+    assert s2.models_for("analysis") == ["a1"]
+    assert s2.models_for("review") == ["r1"]
+    assert s2.models_for("pick") == ["m1", "m2"]
