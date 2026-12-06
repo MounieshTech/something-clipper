@@ -358,9 +358,11 @@ def review_clips(
     context: str = "",
     batch_size: int = 6,
     exclude: list[tuple[float, float]] | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> list[Clip]:
     """Ask the review models to judge the candidates. A batch that cannot be reviewed (all
     models failed or answered nonsense) keeps its clips unreviewed: better than losing them."""
+    say = log or (lambda message: None)
     by_id = {s["id"]: s for s in segments}
     words = flatten_words(segments)
     out: list[Clip] = []
@@ -395,10 +397,14 @@ def review_clips(
                 out.append(c)  # no opinion
                 continue
             if str(r.get("verdict", "keep")).lower() == "drop":
+                note = str(r.get("note", "")).strip() or "rejected by reviewer"
+                say(f"Dropped '{c.title}': {note}")
                 continue
             overall = _num(r.get("overall"), c.score)
-            parts = [_num(r.get(k), overall) for k in ("standalone", "hook", "ending")]
-            score = round(0.6 * overall + 0.4 * (sum(parts) / 3), 2)
+            hook = _num(r.get("hook"), overall)
+            standalone = _num(r.get("standalone"), overall)
+            ending = _num(r.get("ending"), overall)
+            score = round(0.5 * overall + 0.25 * hook + 0.15 * standalone + 0.10 * ending, 2)
             c = replace(c, score=score, review=str(r.get("note", "")).strip()[:200])
             fix = r.get("fix")
             if isinstance(fix, dict):
@@ -442,7 +448,7 @@ def plan_clips(
     windows: list[Window] | None = None,
     review: bool = True,
     min_score: float = 6.0,
-    per_window: int = 2,
+    per_window: int = 3,
     log: Callable[[str], None] | None = None,
 ) -> list[Clip]:
     """Choose clips for the whole video. max_clips=None means automatic (about one per 4 min)."""
@@ -500,11 +506,17 @@ def plan_clips(
         say(f"Reviewing {len(refined)} candidate(s)")
         review_models = settings.review_models or list(reversed(settings.models))
         refined = review_clips(refined, segments, review_models, complete, min_len, max_len, context,
-                               exclude=exclude)
+                               exclude=exclude, log=say)
         refined = keep_best_non_overlapping(refined, 10**6)
 
     final = [replace(c, score=round(max(0.0, c.score - c.penalty), 2)) for c in refined]
-    return choose_spread([c for c in final if c.score >= min_score], target)
+    passing = []
+    for c in final:
+        if c.score < min_score:
+            say(f"Dropped '{c.title}': score {c.score} < {min_score}")
+        else:
+            passing.append(c)
+    return choose_spread(passing, target)
 
 
 def choose_spread(clips: list[Clip], target: int, near_s: float = 300.0, crowding: float = 0.5) -> list[Clip]:

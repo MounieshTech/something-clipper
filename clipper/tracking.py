@@ -10,7 +10,7 @@ from clipper.analysis import Face, Sample
 
 MOTION_MIN_ENERGY = 0.01  # share of pixels moving before we trust the motion position
 MAX_KEYFRAMES = 120  # per segment; keeps the FFmpeg command short (Windows allows ~32k chars)
-FACE_HOLD_SECONDS = 0.75  # after losing a face, keep the last position this long before using motion
+FACE_HOLD_SECONDS = 1.2  # after losing a face, keep the last position this long before using motion
 
 
 def choose_target(
@@ -99,7 +99,7 @@ def smooth_path(
     max_x: float,
     dead_zone: float = 0.04,
     follow: float = 0.55,
-    max_speed: float = 2.2,
+    max_speed: float = 1.1,
 ) -> list[float]:
     """Crop left edge for every sample.
 
