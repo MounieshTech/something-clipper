@@ -100,7 +100,7 @@ def boxes_from_ocr(result, width: int, height: int) -> list[Box]:
             ys = [p[1] for p in points]
         except (IndexError, TypeError, ValueError):
             continue
-        boxes.append((min(xs) / width, min(ys) / height, max(xs) / width, max(ys) / height, conf))
+        boxes.append(tuple(float(v) for v in (min(xs) / width, min(ys) / height, max(xs) / width, max(ys) / height, conf)))
     return boxes
 
 
@@ -125,6 +125,28 @@ def sample_frames(video: Path, duration: float, count: int = 30, width: int = 54
     return frames
 
 
+def _default_engine() -> Callable:
+    """Text detection only (no reading): returns [[points, text, score], ...] per frame.
+    Uses the current `rapidocr` package, or the older `rapidocr_onnxruntime` if that is what is installed."""
+    try:
+        from rapidocr import RapidOCR
+
+        ocr = RapidOCR()
+
+        def run(img):
+            r = ocr(img, use_rec=False, use_cls=False)
+            if r is None or getattr(r, "boxes", None) is None:
+                return []
+            return [[b, "", s] for b, s in zip(r.boxes, r.scores)]
+
+        return run
+    except ImportError:
+        from rapidocr_onnxruntime import RapidOCR as OldOCR
+
+        old = OldOCR()
+        return lambda img: old(img, use_det=True, use_cls=False, use_rec=False)[0]
+
+
 def detect_burned_in(
     video: Path,
     duration: float,
@@ -137,10 +159,7 @@ def detect_burned_in(
 
     Raises ImportError if RapidOCR is not installed. `engine` is for tests."""
     if engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-
-        ocr = RapidOCR()
-        engine = lambda img: ocr(img)[0]  # noqa: E731
+        engine = _default_engine()
     if progress:
         progress("Checking for burned-in subtitles")
     per_frame: list[list[Box]] = []
