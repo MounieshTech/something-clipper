@@ -51,7 +51,7 @@ class PipelineOptions:
     watermark_opacity: float = 0.7
     split_layout: bool = True
     focus: str = "speaker"  # "speaker" or "pair"
-    subtitles: str = "auto"  # "auto": find and cover burned-in subtitles; "keep"/"off": leave the picture alone
+    subtitles: str = "keep"  # "auto": find and cover burned-in subtitles (experimental, can box the wrong area); "keep"/"off": leave the picture alone
 
 
 @dataclass
