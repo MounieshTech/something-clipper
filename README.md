@@ -134,3 +134,15 @@ The bundled face model is YuNet (MIT, see `clipper/models/YuNet-LICENSE`).
 - **Cleaner clips**: sentence snapping, sponsor/intro rules, and a separate AI review pass (`REVIEW_MODELS`, `--min-score`, `--no-review`).
 - **Burned-in subtitles**: detected with RapidOCR (CPU) and covered with a black box (`--subtitles auto|keep|off`). They cannot truly be removed, only hidden; our captions are drawn on top.
 - Requirements changed: `opencv-python>=4.10,<5` (not headless) and `rapidocr-onnxruntime`; reinstall with `pip install -r requirements.txt`.
+
+## Complete analysis (branch `feature/complete-analysis`)
+After transcribing, one AI call reads the **whole** transcript and returns what the video is about, its topics and its hook lines (saved to `out/analysis.json`, reused with `--reuse-transcript`, deleted by the cleanup). Each topic then becomes a search window (1–3 clips depending on its length), with the video summary and hooks passed to the clip picker. Centring is speaker-first (largest face when nobody talks). If analysis fails, clipping falls back to time windows; `--no-analysis` skips it.
+
+Different models per stage, set in `.env`:
+- `ANALYSIS_MODELS` – reads the whole video (pick long-context models; falls back to `OPENROUTER_MODELS`)
+- `OPENROUTER_MODELS` – picks clips per topic
+- `REVIEW_MODELS` – reviews them (default: the picking list reversed)
+
+`python -m clipper models` lists the free OpenRouter models available now (longest context first) and suggests `.env` values; add `--test` (needs your key) to send each a tiny request and show which really answer. Free models change often, so run it when a run starts failing.
+
+Limits: topic quality depends on the free model; a very long video is analysed in several passes, so its summary is less exact.

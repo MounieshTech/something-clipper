@@ -27,6 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-score", type=float, default=6.0,
                    help="Quality bar 0-10 a clip must reach after review (default 6; higher = fewer, better clips)")
     p.add_argument("--no-review", action="store_true", help="Skip the AI review of chosen clips (faster)")
+    p.add_argument("--no-analysis", action="store_true",
+                   help="Skip the whole-video analysis; search the video in plain time windows instead")
     p.add_argument("--whisper", default=None, help="Whisper size: tiny/base/small/medium")
     p.add_argument("--language", default=None, help="Force transcript language, e.g. en")
     p.add_argument("--reuse-transcript", action="store_true", help="Skip transcription if transcript.json exists")
@@ -63,6 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "models":
+        from clipper.models_cmd import models_main
+
+        return models_main(raw[1:])
     args = build_parser().parse_args(argv)
     settings = get_settings()
     if args.whisper:
@@ -93,9 +100,10 @@ def main(argv: list[str] | None = None) -> int:
         split_layout=not args.no_split,
         focus=args.focus,
         subtitles=args.subtitles,
+        analysis=not args.no_analysis,
     )
 
-    steps = {"download": "1/4", "transcribe": "2/4", "plan": "3/4", "render": "4/4", "done": "Done"}
+    steps = {"download": "1/4", "transcribe": "2/4", "analyze": "2/4", "plan": "3/4", "render": "4/4", "done": "Done"}
     session = ClipSession(args.source, options, settings, lambda stage, msg: _log(f"{steps.get(stage, '')} {msg}"))
     session.prepare()
 

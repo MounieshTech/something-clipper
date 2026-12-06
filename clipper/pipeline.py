@@ -51,6 +51,7 @@ class PipelineOptions:
     watermark_opacity: float = 0.7
     split_layout: bool = True
     focus: str = "speaker"  # "speaker" or "pair"
+    analysis: bool = True  # read the whole video first and clip topic by topic
     subtitles: str = "auto"  # "auto": find and cover burned-in subtitles; "keep"/"off": leave the picture alone
 
 
@@ -91,6 +92,7 @@ class ClipSession:
         self.transcript: dict | None = None
         self.clips: list[dict] = []  # every clip made in this session, all rounds
         self.context = ""  # title / channel / description of the video, if we have them
+        self.overview = None  # whole-video analysis (clipper.overview.Overview)
         self._sub_regions: list | None = None  # burned-in subtitle bands (found once)
 
     # ---- one-time preparation -------------------------------------------------
@@ -111,6 +113,32 @@ class ClipSession:
             self.transcript = transcribe(self.video, self.work, self.settings.whisper_model, self.options.language)
             save_transcript(self.transcript, transcript_path)
         self.context = self._load_context()
+        self._run_analysis()
+
+    def _run_analysis(self) -> None:
+        """Complete analysis of the whole video (cached in analysis.json). Never fatal:
+        if no model can do it, clipping falls back to plain time windows."""
+        from clipper.overview import analyze_video, load_overview, save_overview
+
+        self.overview = None
+        if not self.options.analysis:
+            return
+        path = self.out / "analysis.json"
+        try:
+            if self.options.reuse_transcript and path.is_file():
+                self._say("analyze", "Reusing saved video analysis")
+                self.overview = load_overview(path)
+            else:
+                self.overview = analyze_video(
+                    self.transcript["segments"], self.settings, self.context,
+                    log=lambda m: self._say("analyze", m))
+                save_overview(self.overview, path)
+        except Exception as exc:
+            self._say("analyze", f"Video analysis unavailable ({exc}); using time windows instead")
+            self.overview = None
+            return
+        ov = self.overview
+        self._say("analyze", f"About: {ov.summary or '(no summary)'} — {len(ov.topics)} topic(s)")
 
     def _load_context(self) -> str:
         info_path = self.work / "info.json"
@@ -169,12 +197,18 @@ class ClipSession:
             raise RuntimeError("Call prepare() first")
         opts = self.options
 
+        context, windows = self.context, None
+        if self.overview and self.overview.topics:
+            from clipper.overview import topic_windows
+
+            windows = topic_windows(self.overview, self.transcript["segments"])
+            context = "\n".join(x for x in (self.context, self.overview.context_text()) if x)
         self._say("plan", "Choosing clips with OpenRouter")
         used = [(c["start"], c["end"]) for c in self.clips]
         planned = plan_clips(
             self.transcript["segments"], self.settings,
             min_len=opts.min_len, max_len=opts.max_len, max_clips=opts.max_clips,
-            exclude=used or None, context=self.context, min_score=opts.min_score, review=opts.review,
+            exclude=used or None, context=context, windows=windows, min_score=opts.min_score, review=opts.review,
             log=lambda message: self._say("plan", message),
         )
         if not planned:
@@ -244,7 +278,7 @@ class ClipSession:
             except OSError:
                 pass
 
-        for name in ("plan.json", "transcript.json"):
+        for name in ("plan.json", "transcript.json", "analysis.json"):
             remove(self.out / name)
 
         if self.clips_dir.is_dir():

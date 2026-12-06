@@ -100,6 +100,7 @@ class Window:
     segments: list[dict]
     title: str = ""
     summary: str = ""
+    count: int | None = None  # clips to look for here (default: plan_clips' per_window)
 
 
 # --------------------------------------------------------------------------
@@ -461,7 +462,7 @@ def plan_clips(
     for w in base:
         segs = remove_used(w.segments, exclude)
         if len(segs) >= 2 and sum(_dur(s) for s in segs) >= min(min_len, 30.0):
-            wins.append(Window(segs, w.title, w.summary))
+            wins.append(Window(segs, w.title, w.summary, w.count))
     if not wins:
         return []
 
@@ -469,7 +470,7 @@ def plan_clips(
     errors: list[str] = []
     for n, w in enumerate(wins, 1):
         say(f"Searching part {n}/{len(wins)}" + (f": {w.title}" if w.title else ""))
-        messages = build_messages(w.segments, min_len, max_len, per_window, None, context, w.title, w.summary)
+        messages = build_messages(w.segments, min_len, max_len, w.count or per_window, None, context, w.title, w.summary)
         try:
             data = complete_with_fallback(settings.models, messages, complete)
         except PlannerError as exc:
