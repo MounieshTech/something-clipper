@@ -136,6 +136,46 @@ def stack_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool, 
     return chain, {"kind": "stack", "left": [lx, ly, lw, lh], "right": [rx, ry, rw, rh]}
 
 
+def cam_chain(seg: Segment, analysis: Analysis, label: str, whole_clip: bool, cover: str = "") -> tuple[str, dict]:
+    """Streamer layout: the screen on top, the webcam (zoomed on the face) below."""
+    src_w, src_h = analysis.src_w, analysis.src_h
+    fx, fy, fw, fh = seg.cam
+    ratio = OUT_W / SLOT_H  # both windows share this shape
+
+    # webcam window: the face with room around it, as large as fits in the frame
+    cw = min(fw * 2.8, src_w)
+    ch = cw / ratio
+    if ch < fh * 2.2:
+        ch = min(fh * 2.2, src_h)
+        cw = ch * ratio
+    if ch > src_h:
+        ch, cw = src_h, src_h * ratio
+    cw, ch = _even(cw), _even(ch)
+    cx0 = _even(min(max(fx - cw / 2, 0), src_w - cw))
+    cy0 = _even(min(max(fy - ch / 2, 0), src_h - ch))
+
+    # screen window: as tall as the frame, centred, nudged sideways to leave the webcam out
+    gh = src_h
+    gw = gh * ratio
+    if gw > src_w:
+        gw, gh = src_w, src_w / ratio
+    gw, gh = _even(gw), _even(gh)
+    gx = (src_w - gw) / 2
+    cam_l, cam_r = cx0, cx0 + cw
+    if gx < cam_r and gx + gw > cam_l:  # overlaps: slide away from the webcam if there is room
+        gx = min(gx, cam_l - gw) if cam_l - gw >= 0 else max(gx, cam_r) if cam_r + gw <= src_w else gx
+    gx = _even(min(max(gx, 0), src_w - gw))
+    gy = _even((src_h - gh) / 2)
+
+    chain = (
+        f"[0:v]{_trim(seg, whole_clip)}{cover}split=2[{label}a][{label}b];"
+        f"[{label}a]crop={gw}:{gh}:{gx}:{gy},scale={OUT_W}:{SLOT_H}:flags=lanczos[{label}t];"
+        f"[{label}b]crop={cw}:{ch}:{cx0}:{cy0},scale={OUT_W}:{SLOT_H}:flags=lanczos[{label}u];"
+        f"[{label}t][{label}u]vstack=inputs=2,setsar=1[{label}]"
+    )
+    return chain, {"kind": "cam", "screen": [gx, gy, gw, gh], "webcam": [cx0, cy0, cw, ch]}
+
+
 def build_graph(
     segments: list[Segment], analysis: Analysis, ass_name: str | None, focus: str = "speaker", cover: str = ""
 ) -> tuple[str, list[dict]]:
@@ -146,7 +186,9 @@ def build_graph(
     labels: list[str] = []
     for i, seg in enumerate(segments):
         label = f"s{i}"
-        if seg.kind == "stack":
+        if seg.kind == "cam":
+            chain, info = cam_chain(seg, analysis, label, whole, cover)
+        elif seg.kind == "stack":
             chain, info = stack_chain(seg, analysis, label, whole, cover)
         else:
             chain, info = track_chain(seg, analysis, label, whole, focus, cover)

@@ -3,6 +3,8 @@
 Layouts:
   track  - one 9:16 window that follows the subject (default for any video)
   stack  - video call only: the two call windows stacked, person A on top, B below
+  cam    - streamer layout: a small webcam overlay on top of a game/screen. The screen goes
+           on top and the webcam below, so the viewer sees both what is happening and who reacts
 
 For a two-window video call we stack only while the two people are going back and
 forth. When one person talks for a while, we show just them, full height.
@@ -23,13 +25,15 @@ class Segment:
     end: float
     kind: str  # "track" or "stack"
     panel: str | None = None  # for "track" inside a video call: "L" or "R"
+    cam: tuple[float, float, float, float] | None = None  # "cam": the facecam's face (cx, cy, w, h) in source pixels
 
     @property
     def duration(self) -> float:
         return self.end - self.start
 
     def to_dict(self) -> dict:
-        return {"start": round(self.start, 3), "end": round(self.end, 3), "kind": self.kind, "panel": self.panel}
+        return {"start": round(self.start, 3), "end": round(self.end, 3), "kind": self.kind, "panel": self.panel,
+                "cam": [round(v, 1) for v in self.cam] if self.cam else None}
 
 
 # --------------------------------------------------------------------------
@@ -196,8 +200,43 @@ def plan_call_layout(
     return segments
 
 
+def detect_facecam(
+    analysis: Analysis, max_face_share: float = 0.22, min_presence: float = 0.5, min_stable: float = 0.7
+) -> tuple[float, float, float, float] | None:
+    """A webcam overlay: a smallish face that sits in a corner and hardly moves while the
+    rest of the picture changes. Returns the face (cx, cy, w, h) in source pixels, or None.
+
+    Faces inside the game are not mistaken for it: they move around and are not stable."""
+    W, H = analysis.src_w, analysis.src_h
+    samples = analysis.samples
+    if len(samples) < 4:
+        return None
+
+    def corner(f: Face) -> bool:
+        return (f.cx < W * 0.3 or f.cx > W * 0.7) and (f.cy < H * 0.35 or f.cy > H * 0.65)
+
+    cands = []
+    for smp in samples:
+        c = [f for f in smp.faces if corner(f) and f.w <= W * max_face_share]
+        cands.append(max(c, key=lambda f: f.area) if c else None)
+    found = [f for f in cands if f is not None]
+    if len(found) < len(samples) * min_presence:
+        return None
+    med = lambda vals: sorted(vals)[len(vals) // 2]  # noqa: E731
+    mx, my = med([f.cx for f in found]), med([f.cy for f in found])
+    stable = [f for f in found if abs(f.cx - mx) < W * 0.04 and abs(f.cy - my) < H * 0.06]
+    if len(stable) < len(found) * min_stable:
+        return None
+    return mx, my, med([f.w for f in stable]), med([f.h for f in stable])
+
+
 def plan_layout(analysis: Analysis, allow_split: bool = True) -> tuple[list[Segment], dict]:
     """Segments for the whole clip, plus a small report for debugging."""
+    if allow_split and not is_video_call(analysis):
+        cam = detect_facecam(analysis)
+        if cam is not None:
+            segments = [Segment(0.0, analysis.duration, "cam", None, cam)]
+            return segments, {"video_call": False, "facecam": True, "segments": [s.to_dict() for s in segments]}
     if allow_split and is_video_call(analysis):
         speakers = call_speakers(analysis)
         times = [s.t for s in analysis.samples]

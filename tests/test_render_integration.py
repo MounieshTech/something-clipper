@@ -153,3 +153,16 @@ def test_ffmpeg_failure_message_surfaces_the_cause(tmp_path):
     stderr = "banner\n[Parsed_crop_0] Failed to configure input pad\n[vf#0:0] Error reinitializing filters!\nframe=0\nConversion failed!"
     msg = ffmpeg_failure_message(stderr, tmp_path / "x.ffmpeg.log")
     assert "Failed to configure input pad" in msg and "Error reinitializing filters" in msg and "x.ffmpeg.log" in msg
+
+
+def test_render_facecam_layout_stacks_screen_and_webcam(wide_video, tmp_path):
+    a = fake_analysis()
+    a.samples = [Sample(t=i * 0.125, faces=[Face(cx=1100, cy=120, w=110, h=130, score=0.9)]) for i in range(64)]
+    out = render_clip(wide_video, clip(), [], tmp_path / "cam.mp4", RenderOptions(captions=False, watermark=None), a)
+    assert probe_dimensions(out) == (1080, 1920)
+    import json
+    rep = json.loads((tmp_path / "cam.layout.json").read_text())
+    assert rep["facecam"] and rep["render"][0]["kind"] == "cam"
+    x, y, w, h = rep["render"][0]["screen"]
+    cx, cy, cw, ch = rep["render"][0]["webcam"]
+    assert x + w <= 1280 and y + h <= 720 and cx + cw <= 1280 and cy + ch <= 720
