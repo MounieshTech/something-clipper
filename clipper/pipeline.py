@@ -52,7 +52,7 @@ class PipelineOptions:
     split_layout: bool = True
     focus: str = "speaker"  # "speaker" or "pair"
     analysis: bool = True  # read the whole video first and clip topic by topic
-    subtitles: str = "auto"  # "auto": find and cover burned-in subtitles; "keep"/"off": leave the picture alone
+    subtitles: str = "keep"  # "auto": find and cover burned-in subtitles (experimental, can box the wrong area); "keep"/"off": leave the picture alone
 
 
 @dataclass

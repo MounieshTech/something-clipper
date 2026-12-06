@@ -56,9 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
     lay.add_argument("--focus", choices=["speaker", "pair"], default="speaker",
                      help="speaker: centre whoever is talking (largest face when nobody is); "
                           "pair: centre two nearby faces together")
-    lay.add_argument("--subtitles", choices=["auto", "keep", "off"], default="auto",
-                     help="auto: detect subtitles burned into the source and hide them (default); "
-                          "keep/off: leave the picture as it is")
+    lay.add_argument("--subtitles", choices=["auto", "keep", "off"], default="keep",
+                     help="auto: detect subtitles burned into the source and hide them (experimental); "
+                          "keep/off: leave the picture as it is (default)")
     lay.add_argument("--no-split", action="store_true",
                      help="Never use the stacked two-person layout for video calls")
     return p
