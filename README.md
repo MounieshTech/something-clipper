@@ -6,17 +6,18 @@ Turn long videos (podcasts, streams, interviews, vlogs) into captioned short cli
 
 1. **Download** - local file, or a URL via `yt-dlp`
 2. **Transcribe** - `faster-whisper` on your CPU, word-level timestamps
-3. **Pick clips** - a free OpenRouter model chooses moments by transcript segment ID; times are mapped and validated locally (length, overlap, no invented timestamps), with model fallback and retries
-4. **Look at the video** - ~8 samples/second: faces (YuNet, bundled), movement, scene cuts, mouth movement, and a divider down the middle (video call)
+3. **Pick clips** - the video is searched in ~6-minute windows; a free OpenRouter model chooses moments by transcript segment ID. Times are mapped and validated locally, snapped to whole sentences, sponsor/intro lines are rejected, and a second model reviews the picks (`--min-score`). Moments used in earlier rounds are never repeated
+4. **Look at the video** - ~8 samples/second: faces (YuNet, bundled), movement, scene cuts, mouth movement, the voice, and a divider down the middle (video call)
 5. **Plan the framing** - a smooth crop path that follows the subject, or a stacked two-person layout for video calls
 6. **Render** - one FFmpeg pass: crop/stack, burned-in captions, watermark. Audio is copied untouched, so it cannot drift out of sync.
 
 ### Framing
 
-- **Follows the face.** Faces first; if two or more fit in one window they are centred together; otherwise the biggest face, sticking with the same person.
+- **Follows whoever is talking** (`--focus speaker`, default). The speaker is found by matching the audio/speech to each face's mouth movement; the largest face is used when nobody talks. `--focus pair` centres two nearby faces together instead.
 - **No face (action, sports)?** It holds the last face position for ~0.75 s, then follows where the movement is.
 - **Scene cuts.** The window jumps with the cut instead of panning across it.
-- **Video call (two windows side by side).** Detected from the divider plus a face in each window. The two windows are stacked (person A on top, B below) **only while the two are going back and forth**. When one person talks for a while, only that person is shown, full height. Who is speaking comes from mouth movement (no audio model, no GPU). Layouts last at least 3 s so it never flickers.
+- **Video call (two windows side by side).** Detected from the divider plus a face in each window. The two windows are stacked (person A on top, B below) **only while the two are going back and forth**. When one person talks for a while, only that person is shown, full height. Who is speaking comes from the voice plus mouth movement (no GPU). Layouts last at least 3 s so it never flickers.
+- **Streamer / game layout (webcam overlay).** If a small face sits in a corner and stays put while the rest of the picture changes, the clip is split: the game/screen on top, the webcam (zoomed on the face) below, so the viewer sees both what is happening and who reacts. Turn off with `--no-split`.
 
 The per-clip decisions are saved next to each clip as `clip_XX_*.layout.json`.
 
@@ -111,9 +112,10 @@ session.cleanup()                 # delete everything except the finished clips
 ## Known limits
 
 - **Video-call detection is a heuristic** (divider + faces). It was tested on a simulated call built from sample footage, not a real recording. Tell me which app records your calls (Zoom, Meet, Riverside...) and share a short recording so it can be tuned.
-- **Speaker detection uses mouth movement**, so it can be fooled by head movement or a hand over the mouth.
+- **Speaker detection uses the voice and mouth movement**, so it can be fooled by head movement, a hand over the mouth, or overlapping speech. Not yet checked on a wide range of real footage.
+- **Webcam layout is a heuristic** (small, stable face in a corner). The webcam crop is a window around the face, not the exact overlay frame; a webcam that is large or in the middle is treated as a normal talking head.
 - **Stacked layout supports two windows side by side** (left/right), not top/bottom or 3+ people yet.
-- **Burned-in captions already in the source video cannot be removed.** Use `--source-has-captions`; a 16:9 to 9:16 crop also cuts the source's own text at the edges.
+- **Burned-in captions already in the source video cannot be removed.** Use `--source-has-captions`; `--subtitles auto` can black out detected caption bands but is experimental (it once boxed the wrong area), so it is off by default; a 16:9 to 9:16 crop also cuts the source's own text at the edges.
 - **Fast action** (flips, spins) can hide the face for a while; the crop then follows movement, which is rougher than face tracking.
 - Free OpenRouter models are rate limited and change often. Edit `OPENROUTER_MODELS` in `.env` (see https://openrouter.ai/collections/free-models).
 - Free-tier prompts may be logged by providers; don't use private footage. Only transcript text is sent; video and audio stay on your machine.
@@ -132,8 +134,9 @@ The bundled face model is YuNet (MIT, see `clipper/models/YuNet-LICENSE`).
 - **Speaker-first centring** (`--focus speaker`, default): voice activity + mouth movement pick who is talking; the largest face is used when nobody is. `--focus pair` keeps the old behaviour.
 - **More clips, no repeats**: the video is planned in ~6-minute windows; clip count is automatic (`--max-clips` overrides); already-used moments are removed from later rounds.
 - **Cleaner clips**: sentence snapping, sponsor/intro rules, and a separate AI review pass (`REVIEW_MODELS`, `--min-score`, `--no-review`).
-- **Burned-in subtitles**: detected with RapidOCR (CPU) and covered with a black box (`--subtitles auto|keep|off`). They cannot truly be removed, only hidden; our captions are drawn on top.
-- Requirements changed: `opencv-python>=4.10,<5` (not headless) and `rapidocr-onnxruntime`; reinstall with `pip install -r requirements.txt`.
+- **Burned-in subtitles**: optional and experimental. `--subtitles auto` detects text bands with RapidOCR (CPU) and covers them with a black box. Off by default.
+- **Streamer layout**: game on top, webcam below (see Framing).
+- Requirements changed: `opencv-python>=4.10,<5` (not headless), `rapidocr` and `onnxruntime`; reinstall with `pip install -r requirements.txt`.
 
 ## Complete analysis (branch `feature/complete-analysis`)
 After transcribing, one AI call reads the **whole** transcript and returns what the video is about, its topics and its hook lines (saved to `out/analysis.json`, reused with `--reuse-transcript`, deleted by the cleanup). Each topic then becomes a search window (1–3 clips depending on its length), with the video summary and hooks passed to the clip picker. Centring is speaker-first (largest face when nobody talks). If analysis fails, clipping falls back to time windows; `--no-analysis` skips it.

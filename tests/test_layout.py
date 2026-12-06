@@ -103,3 +103,28 @@ def test_plan_layout_respects_allow_split():
     off, rep_off = plan_layout(a, allow_split=False)
     assert rep_on["video_call"] is True and rep_off["video_call"] is False
     assert [s.kind for s in off] == ["track"]
+
+
+def cam_sample(t, x=1700, y=250, w=200, h=230):
+    return Sample(t=t, faces=[Face(cx=x, cy=y, w=w, h=h, score=0.9)])
+
+
+def test_facecam_in_a_corner_is_found():
+    from clipper.layout import detect_facecam
+    a = analysis([cam_sample(i * 0.125) for i in range(40)], 5.0)
+    assert detect_facecam(a) is not None
+    segs, report = plan_layout(a)
+    assert segs[0].kind == "cam" and report["facecam"]
+
+
+def test_facecam_not_used_when_splitting_is_off_or_face_is_big_or_moves():
+    from clipper.layout import detect_facecam
+    assert plan_layout(analysis([cam_sample(i * 0.125) for i in range(40)], 5.0), allow_split=False)[0][0].kind == "track"
+    assert detect_facecam(analysis([cam_sample(i * 0.125, w=700, h=800) for i in range(40)], 5.0)) is None
+    moving = [cam_sample(i * 0.125, x=1500 + (i % 8) * 60, y=200 + (i % 5) * 90) for i in range(40)]
+    assert detect_facecam(analysis(moving, 5.0)) is None
+
+
+def test_centre_face_is_not_a_facecam():
+    from clipper.layout import detect_facecam
+    assert detect_facecam(analysis([cam_sample(i * 0.125, x=960, y=540) for i in range(40)], 5.0)) is None
