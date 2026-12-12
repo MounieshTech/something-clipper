@@ -1,22 +1,39 @@
 @import "tailwindcss";
+@import "@fontsource-variable/manrope";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
-@theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --color-ink: #07070d;
-  --color-panel: #0f0f1a;
-  --color-line: rgb(255 255 255 / 0.08);
-  --color-accent: #a78bfa;
-  --color-accent-2: #f472b6;
-  --animate-shine: shine 4s linear infinite;
-  --animate-float: float 9s ease-in-out infinite;
-  @keyframes shine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
-  @keyframes float { 0%,100% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(40px,-30px,0) scale(1.15); } }
+/* Tokens. Light is the default; .dark on <html> swaps them. */
+:root {
+  --bg: #ffffff; --wash: #e9ebfc; --grey: #f2f2f3; --surface: #ffffff;
+  --tint: #eff1fe; --tint-2: #e8eafd; --line: #e5e6ef; --fg: #1a1a1c; --muted: #5e606b;
+  --accent: #5466f5; --solid: #4f60ee; --skeleton: #dfe1ee; --danger: #c3283b; --ok: #12784c;
+  color-scheme: light;
+}
+.dark {
+  --bg: #0e0f1a; --wash: #1a1d3a; --grey: #12131f; --surface: #171927;
+  --tint: #1c1f36; --tint-2: #252948; --line: #2c2f47; --fg: #f1f2f8; --muted: #a6a9bd;
+  --accent: #8d99ff; --solid: #4f60ee; --skeleton: #343858; --danger: #ff8b97; --ok: #5fd3a0;
+  color-scheme: dark;
 }
 
-html { color-scheme: dark; }
-body { margin: 0; min-height: 100vh; background: var(--color-ink); color: #ececf4; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-::selection { background: rgb(167 139 250 / .4); }
-input[type="range"] { accent-color: var(--color-accent); }
-*:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.scroll-thin::-webkit-scrollbar { width: 6px; } .scroll-thin::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .12); border-radius: 9px; }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --color-bg: var(--bg); --color-wash: var(--wash); --color-grey: var(--grey); --color-surface: var(--surface);
+  --color-tint: var(--tint); --color-tint-2: var(--tint-2); --color-line: var(--line); --color-fg: var(--fg);
+  --color-muted: var(--muted); --color-accent: var(--accent); --color-solid: var(--solid);
+  --color-skeleton: var(--skeleton); --color-danger: var(--danger); --color-ok: var(--ok);
+  --shadow-soft: 0 10px 30px rgb(40 48 120 / .08);
+}
+
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+@layer base {
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.035em; text-wrap: balance; }
+  button, select, a { cursor: pointer; }
+}
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+input[type="range"] { accent-color: var(--solid); }
+*:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }

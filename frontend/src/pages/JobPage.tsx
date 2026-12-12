@@ -6,7 +6,7 @@ import { useJob } from '../lib/useJob'
 import ClipCard from '../components/ClipCard'
 import LogPanel from '../components/LogPanel'
 import NumberTicker from '../components/NumberTicker'
-import SpotlightCard from '../components/SpotlightCard'
+import { btn, card } from '../lib/ui'
 import Stepper, { type Step } from '../components/Stepper'
 
 const STEPS: Step[] = [
@@ -24,8 +24,8 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
 
   if (!job) {
     return (
-      <div className="mx-auto max-w-3xl px-4 pt-20 text-center text-zinc-400">
-        {error ? <><p role="alert" className="text-red-300">{error}</p><button className="mt-4 underline" onClick={back}>Back</button></> : 'Loading…'}
+      <div className="mx-auto max-w-3xl px-4 pt-32 text-center text-muted">
+        {error ? <><p role="alert" className="text-danger">{error}</p><button className="mt-4 underline" onClick={back}>Back</button></> : 'Loading…'}
       </div>
     )
   }
@@ -38,12 +38,12 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-24 pt-10">
-      <button type="button" onClick={back} className="mb-6 inline-flex items-center gap-2 text-sm text-zinc-400 transition hover:text-white"><ArrowLeft size={16} /> New project</button>
+    <div className="min-h-screen bg-grey px-4 pb-24 pt-28"><div className="mx-auto max-w-6xl">
+      <button type="button" onClick={back} className="mb-6 inline-flex items-center gap-2 text-sm text-muted transition hover:text-fg"><ArrowLeft size={16} /> New project</button>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold sm:text-3xl">{job.source}</h1>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-1 text-sm text-muted">
             {job.status === 'queued' && 'Waiting for its turn…'}
             {job.status === 'running' && 'Working. You can leave this page open or come back later.'}
             {job.status === 'ready' && `Round ${job.rounds} done. Make more clips, or finish to clean up.`}
@@ -52,25 +52,25 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
             {job.status === 'cancelled' && 'Cancelled.'}
           </p>
         </div>
-        <div className="flex items-center gap-2 rounded-2xl border border-line bg-white/5 px-4 py-2.5">
+        <div className="flex items-center gap-2 rounded-2xl border border-line bg-grey px-4 py-2.5">
           <Film size={18} className="text-accent" /><NumberTicker value={job.clips.length} className="text-2xl font-semibold tabular-nums" />
-          <span className="text-sm text-zinc-400">clips</span>
+          <span className="text-sm text-muted">clips</span>
         </div>
       </div>
 
       {isBusy(job.status) && job.stage !== 'cleanup' && (
         <div className="mb-4 flex items-center justify-end gap-3">
-          {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
-          <button type="button" disabled={working} onClick={() => act(() => api.cancel(id))} className="inline-flex items-center gap-2 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-2 text-sm text-red-200 transition hover:bg-red-400/20 disabled:opacity-50"><XCircle size={16} /> Cancel job</button>
+          {actionError && <p role="alert" className="text-sm text-danger">{actionError}</p>}
+          <button type="button" disabled={working} onClick={() => act(() => api.cancel(id))} className="inline-flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2 text-sm text-danger transition hover:bg-danger/20 disabled:opacity-50"><XCircle size={16} /> Cancel job</button>
         </div>
       )}
 
-      <SpotlightCard className="mb-6 p-5 sm:p-6">
+      <div className={`${card} mb-6 p-4 sm:p-6`}>
         <Stepper steps={STEPS} current={index} failed={job.status === 'failed'} done={finished} />
-      </SpotlightCard>
+      </div>
 
       {job.status === 'failed' && (
-        <div role="alert" className="mb-6 flex gap-3 rounded-2xl border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-200">
+        <div role="alert" className="mb-6 flex gap-3 rounded-2xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
           <XCircle size={18} className="mt-0.5 shrink-0" /><p className="break-words">{job.error || 'The job failed.'}</p>
         </div>
       )}
@@ -80,10 +80,10 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
           <Sparkles size={18} className="text-accent" />
           <p className="mr-auto text-sm">{job.clips.length ? 'Want more clips from this video?' : 'No clips this round.'}</p>
           {job.can_make_more
-            ? <button disabled={working} onClick={() => act(() => api.more(id))} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-400 to-fuchsia-400 px-4 py-2 text-sm font-semibold text-ink transition hover:brightness-110 disabled:opacity-50"><Plus size={16} /> Create more</button>
-            : <span className="text-xs text-zinc-400">More rounds are unavailable after a server restart.</span>}
-          <button disabled={working} onClick={() => act(() => api.finish(id))} className="inline-flex items-center gap-2 rounded-xl border border-line bg-white/5 px-4 py-2 text-sm transition hover:bg-white/10 disabled:opacity-50"><CheckCircle2 size={16} /> I'm done, clean up</button>
-          {actionError && <p role="alert" className="basis-full text-sm text-red-300">{actionError}</p>}
+            ? <button disabled={working} onClick={() => act(() => api.more(id))} className={btn.solid}><Plus size={16} /> Create more</button>
+            : <span className="text-xs text-muted">More rounds are unavailable after a server restart.</span>}
+          <button disabled={working} onClick={() => act(() => api.finish(id))} className={btn.plain}><CheckCircle2 size={16} /> I'm done, clean up</button>
+          {actionError && <p role="alert" className="basis-full text-sm text-danger">{actionError}</p>}
         </motion.div>
       )}
 
@@ -100,6 +100,6 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
       )}
 
       <LogPanel log={job.log} />
-    </div>
+    </div></div>
   )
 }

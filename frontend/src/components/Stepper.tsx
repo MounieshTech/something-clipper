@@ -18,23 +18,23 @@ export default function Stepper({ steps, current, failed, done }: { steps: Step[
                 layout
                 className={clsx(
                   'grid h-8 w-8 shrink-0 place-items-center rounded-full border text-xs font-medium',
-                  complete && 'border-transparent bg-gradient-to-br from-violet-400 to-fuchsia-400 text-ink',
+                  complete && 'border-transparent bg-solid text-white',
                   active && !failed && 'border-accent/60 bg-accent/10 text-accent',
-                  active && failed && 'border-red-400/60 bg-red-400/10 text-red-300',
-                  !complete && !active && 'border-line text-zinc-500',
+                  active && failed && 'border-danger/60 bg-danger/10 text-danger',
+                  !complete && !active && 'border-line text-muted',
                 )}
               >
                 {complete ? <Check size={16} strokeWidth={3} /> : active && !failed ? <Loader2 size={16} className="animate-spin" /> : i + 1}
               </motion.div>
               {i < steps.length - 1 && (
                 <div className="relative h-px flex-1 overflow-hidden bg-line">
-                  <motion.div className="absolute inset-y-0 left-0 bg-gradient-to-r from-violet-400 to-fuchsia-400"
+                  <motion.div className="absolute inset-y-0 left-0 bg-solid"
                     initial={false} animate={{ width: complete ? '100%' : '0%' }} transition={{ duration: 0.5 }} />
                 </div>
               )}
             </div>
-            <p className={clsx('mt-2 truncate text-sm font-medium', complete || active ? 'text-zinc-100' : 'text-zinc-500')}>{s.label}</p>
-            <p className="hidden truncate text-xs text-zinc-500 sm:block">{s.hint}</p>
+            <p className={clsx('mt-2 truncate text-sm font-medium', !active && 'max-sm:sr-only', complete || active ? 'text-fg' : 'text-muted')}>{s.label}</p>
+            <p className="hidden truncate text-xs text-muted sm:block">{s.hint}</p>
           </li>
         )
       })}

@@ -15,12 +15,12 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
   const auto = value.max_clips === undefined
 
   return (
-    <div className="rounded-2xl border border-line bg-white/[.03]">
+    <div className="rounded-2xl border border-line bg-surface">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
         className="flex w-full items-center justify-between px-4 py-3.5 text-left">
         <span className="flex items-center gap-2.5 text-sm font-medium"><SlidersHorizontal size={16} className="text-accent" /> Clip settings
-          <span className="text-xs font-normal text-zinc-500">length, captions, watermark, framing</span></span>
-        <ChevronDown size={18} className={`text-zinc-400 transition ${open ? 'rotate-180' : ''}`} />
+          <span className="text-xs font-normal text-muted">length, captions, watermark, framing</span></span>
+        <ChevronDown size={18} className={`text-muted transition ${open ? 'rotate-180' : ''}`} />
       </button>
       <AnimatePresence initial={false}>
         {open && (
@@ -32,7 +32,7 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
               </Field>
               <Field label="Spoken language" hint="Pick it if auto-detect gets it wrong">
                 <select className={inputClass} aria-label="Spoken language" value={value.language ?? ''} onChange={(e) => set('language', e.target.value || undefined)}>
-                  {LANGUAGES.map(([code, name]) => <option key={code} value={code} className="bg-ink">{name}</option>)}
+                  {LANGUAGES.map(([code, name]) => <option key={code} value={code} className="bg-surface">{name}</option>)}
                 </select>
               </Field>
               <Field label="Number of clips" hint="Automatic is about one clip per 4 minutes">
