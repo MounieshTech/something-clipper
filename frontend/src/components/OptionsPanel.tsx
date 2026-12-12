@@ -3,6 +3,7 @@ import { Field, Segmented, Slider, Toggle, inputClass } from './controls'
 
 const LANGUAGES = [['', 'Auto-detect'], ['en', 'English'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'],
   ['mr', 'Marathi'], ['bn', 'Bengali'], ['gu', 'Gujarati'], ['pa', 'Punjabi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese']]
+const CLIP_COUNTS = Array.from({ length: 20 }, (_, i) => i + 1)
 
 /** Everything the command line can do, as settings. */
 export default function OptionsPanel({ value, onChange }: { value: Options; onChange: (o: Options) => void }) {
@@ -23,7 +24,12 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
               </Field>
               <Field label="Number of clips" hint="Automatic is about one clip per 4 minutes">
                 <Toggle checked={auto} onChange={(a) => set('max_clips', a ? undefined : 5)} label="Automatic" />
-                {!auto && <Slider value={v.max_clips} min={1} max={20} onChange={(n) => set('max_clips', n)} format={(n) => `${n} clips`} />}
+                {!auto && (
+                  <select className={inputClass} aria-label="Number of clips" value={v.max_clips ?? 5}
+                    onChange={(e) => set('max_clips', Number(e.target.value))}>
+                    {CLIP_COUNTS.map((n) => <option key={n} value={n} className="bg-surface">{n} {n === 1 ? 'clip' : 'clips'}</option>)}
+                  </select>
+                )}
               </Field>
               <Field label="Quality bar" hint="Lower = more clips, but weaker ones">
                 <Slider value={v.min_score} min={3} max={9} step={0.5} onChange={(n) => set('min_score', n)} format={(n) => `${n}/10`} />

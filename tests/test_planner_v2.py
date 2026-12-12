@@ -117,6 +117,31 @@ def test_the_count_can_still_be_set_by_hand():
     assert 10 <= len(plan_clips(SEGS, SETTINGS, complete=fake_model(), max_clips=12)) <= 12
 
 
+def test_small_max_clips_groups_windows_and_limits_searches():
+    from clipper.planner import Window
+
+    wins = make_windows(SEGS)
+    assert len(wins) >= 5
+    topic_wins = [Window(w.segments, f"Topic {i}", f"Summary {i}", count=3) for i, w in enumerate(wins, 1)]
+    prompts = []
+    system_prompts = []
+
+    def spy(model, messages):
+        if "strict editor reviewing" not in messages[0]["content"]:
+            system_prompts.append(messages[0]["content"])
+        return fake_model(prompts)(model, messages)
+
+    clips = plan_clips(SEGS, SETTINGS, complete=spy, windows=topic_wins, max_clips=2)
+    assert len(clips) == 2
+    assert len(prompts) == 2  # searched 2 grouped parts, not 5-6 separate parts
+    assert all("at most 2 clips" in s for s in system_prompts)
+
+    prompts_one = []
+    clips_one = plan_clips(SEGS, SETTINGS, complete=fake_model(prompts_one), windows=topic_wins, max_clips=1)
+    assert len(clips_one) == 1
+    assert len(prompts_one) == 1
+
+
 def test_second_round_never_repeats_and_the_model_never_sees_used_material():
     first = plan_clips(SEGS, SETTINGS, complete=fake_model())
     used = [(c.start, c.end) for c in first]

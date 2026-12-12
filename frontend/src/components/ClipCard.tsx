@@ -38,7 +38,7 @@ export default function ClipCard({ jobId, clip, canSave }: { jobId: string; clip
         {clip.reason && <p className="line-clamp-2 text-xs text-muted">{clip.reason}</p>}
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
           <span className="text-xs text-muted">{fmt(clip.start)}{length ? ` · ${length}s` : ''} · round {clip.round}</span>
-          <a href={api.clipUrl(jobId, clip.file, true)} download className={`${btn.plain} !px-3 !py-1.5 !text-xs`}>
+          <a href={api.clipUrl(jobId, clip.file, true)} download={clip.file} className={`${btn.plain} !px-3 !py-1.5 !text-xs`}>
             <Download size={14} /> Download
           </a>
         </div>

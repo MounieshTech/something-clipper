@@ -35,7 +35,7 @@ CLIP_NAME = re.compile(r"^[\w\-. ]+\.mp4$")
 
 def create_app(settings: Settings | None = None, data_dir: str | Path | None = None, session_factory=None) -> Flask:
     settings = settings or get_settings()
-    data = Path(data_dir or os.environ.get("CLIPPER_DATA", "data"))
+    data = Path(data_dir or os.environ.get("CLIPPER_DATA", "data")).resolve()
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_MB", "4096")) * 1024 * 1024
     CORS(app, supports_credentials=True, origins=[o for o in os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o])
@@ -119,7 +119,10 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
             return error("Enter a valid http(s) video link.", 400)
         try:
             import yt_dlp
-            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20}) as ydl:
+            with yt_dlp.YoutubeDL({
+                "quiet": True, "no_warnings": True, "noplaylist": True,
+                "socket_timeout": 20, "color": "never", "remote_components": ["ejs:github"],
+            }) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception:
             return error("Could not read that link. Check it, or upload the file instead.", 502)
@@ -229,7 +232,7 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
         if not CLIP_NAME.match(filename):
             abort(404)
         return send_from_directory(
-            jobs.clips_dir(job_id), filename, mimetype="video/mp4", conditional=True,
+            jobs.clips_dir(job_id).resolve(), filename, mimetype="video/mp4", conditional=True,
             as_attachment=request.args.get("download") == "1")
 
     @app.post("/api/jobs/<job_id>/clips/<filename>/save")

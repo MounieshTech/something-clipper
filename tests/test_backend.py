@@ -134,3 +134,16 @@ def test_watermark_options_match_the_renderer():
     for bad in ({"watermark_position": "center"}, {"aspect": "1:1"}):
         with pytest.raises(OptionError):
             parse_options(bad)
+
+
+def test_clip_download_works_with_relative_data_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = create_app(Settings(api_key="k"), data_dir="rel_data", session_factory=FakeSession)
+    c = app.test_client()
+    jid = c.post("/api/jobs", json={"url": "https://youtu.be/abc"}).get_json()["id"]
+    wait_for(c, jid, {"ready"})
+    resp = c.get(f"/api/jobs/{jid}/clips/clip_01_demo.mp4?download=1")
+    assert resp.status_code == 200
+    assert resp.mimetype == "video/mp4"
+    assert "attachment" in resp.headers["Content-Disposition"]
+    assert resp.data == b"fakevideo"

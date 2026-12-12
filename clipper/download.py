@@ -7,6 +7,17 @@ import re
 from pathlib import Path
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _clear_partial(workdir: Path) -> None:
+    for p in workdir.glob("source.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
 def fetch_source(source: str, workdir: Path) -> Path:
     local = Path(source).expanduser()
     if local.is_file():
@@ -17,17 +28,37 @@ def fetch_source(source: str, workdir: Path) -> Path:
     import yt_dlp  # imported lazily so tests and local-file runs don't need it
 
     workdir.mkdir(parents=True, exist_ok=True)
-    opts = {
+    base_opts = {
         "outtmpl": str(workdir / "source.%(ext)s"),
         "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
         "merge_output_format": "mp4",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "color": "never",
+        "remote_components": ["ejs:github"],
+        "retries": 3,
+        "fragment_retries": 5,
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(source, download=True)
-        path = Path(ydl.prepare_filename(info))
+    fallback_opts = {
+        **base_opts,
+        "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b",
+        "extractor_args": {"youtube": {"player_client": ["tv", "web_safari", "web"]}},
+    }
+
+    last_exc: Exception | None = None
+    for opts in (base_opts, fallback_opts):
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(source, download=True)
+                path = Path(ydl.prepare_filename(info))
+            break
+        except yt_dlp.utils.DownloadError as exc:
+            last_exc = exc
+            _clear_partial(workdir)
+    else:
+        raise yt_dlp.utils.DownloadError(_ANSI_RE.sub("", str(last_exc))) from last_exc
+
     _save_info(info, workdir)
     merged = path.with_suffix(".mp4")
     return merged if merged.exists() else path

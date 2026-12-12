@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowLeft, CheckCircle2, Film, Plus, Sparkles, XCircle } from 'lucide-react'
-import { useState } from 'react'
+import { AlertTriangle, ArrowLeft, CheckCircle2, Film, Plus, Sparkles, XCircle } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { api, isBusy } from '../lib/api'
 import { useJob } from '../lib/useJob'
 import Wizard from '../components/Wizard'
@@ -22,6 +22,14 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
   const { job, error, refresh } = useJob(id)
   const [working, setWorking] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [confirmCleanup, setConfirmCleanup] = useState(false)
+
+  useEffect(() => {
+    if (!confirmCleanup) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !working) setConfirmCleanup(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [confirmCleanup, working])
 
   if (!job) {
     return (
@@ -84,7 +92,7 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
           {job.can_make_more
             ? <button disabled={working} onClick={() => act(() => api.more(id))} className={btn.solid}><Plus size={16} /> Create more</button>
             : <span className="text-xs text-muted">More rounds are unavailable after a server restart.</span>}
-          <button disabled={working} onClick={() => act(() => api.finish(id))} className={btn.plain}><CheckCircle2 size={16} /> I'm done, clean up</button>
+          <button disabled={working} onClick={() => setConfirmCleanup(true)} className={btn.plain}><CheckCircle2 size={16} /> I'm done, clean up</button>
           {actionError && <p role="alert" className="basis-full text-sm text-danger">{actionError}</p>}
         </motion.div>
       )}
@@ -102,6 +110,41 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
       )}
 
       <LogPanel log={job.log} />
+
+      <AnimatePresence>
+        {confirmCleanup && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            onClick={() => { if (!working) setConfirmCleanup(false) }}
+            className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4 backdrop-blur-xs">
+            <motion.div role="dialog" aria-modal="true" aria-labelledby="cleanup-dialog-title"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-soft">
+              <div className="flex items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-danger/10 text-danger">
+                  <AlertTriangle size={20} />
+                </span>
+                <div>
+                  <h2 id="cleanup-dialog-title" className="text-lg font-semibold">Clean up project?</h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                    Videos will be wiped out. Make sure you have downloaded the necessary videos before continuing.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-6 flex flex-wrap justify-end gap-2">
+                <button type="button" disabled={working} onClick={() => setConfirmCleanup(false)} className={btn.plain}>
+                  Cancel
+                </button>
+                <button type="button" disabled={working}
+                  onClick={() => { setConfirmCleanup(false); void act(() => api.finish(id)) }}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2 text-sm font-medium text-danger transition hover:bg-danger/20 disabled:opacity-50">
+                  <CheckCircle2 size={16} /> Clean up
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div></div>
   )
 }

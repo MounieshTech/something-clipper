@@ -29,6 +29,7 @@ class Cancelled(BaseException):
 
 
 URL_RE = re.compile(r"^https?://\S+$")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 # option name -> (type, allowed values / (min, max))
 OPTION_SPECS: dict[str, tuple] = {
@@ -118,7 +119,7 @@ SessionFactory = Callable[[str, PipelineOptions, Settings, Callable], ClipSessio
 
 class JobManager:
     def __init__(self, root: Path, settings: Settings, session_factory: SessionFactory = ClipSession) -> None:
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.settings = settings
         self._factory = session_factory
@@ -294,8 +295,9 @@ class JobManager:
                 self._cancel.discard(job_id)
                 self._cancelled(job)
             except Exception as exc:  # a job must never kill the worker
-                self._log(job, "error", str(exc))
-                self._set_status(job, "failed", str(exc))
+                msg = _ANSI_RE.sub("", str(exc))
+                self._log(job, "error", msg)
+                self._set_status(job, "failed", msg)
 
     def _do_start(self, job: Job, source: str) -> None:
         self._set_status(job, "running")

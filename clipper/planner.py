@@ -139,6 +139,73 @@ def make_windows(
     return [Window(p) for p in parts]
 
 
+def _win_chars(segments: list[dict]) -> int:
+    return sum(len(s["text"]) + 24 for s in segments)
+
+
+def _merge_window_group(group: list[Window]) -> Window:
+    if len(group) == 1:
+        return group[0]
+    seen: set[int] = set()
+    segs: list[dict] = []
+    for w in group:
+        for s in w.segments:
+            if s["id"] not in seen:
+                seen.add(s["id"])
+                segs.append(s)
+    segs.sort(key=lambda s: s["id"])
+    titles = [w.title for w in group if w.title]
+    if not titles:
+        title = ""
+    elif len(titles) <= 2:
+        title = " / ".join(titles)
+    else:
+        title = f"{titles[0]} (+{len(titles) - 1} more)"
+    summary = " ".join(
+        f"{w.title}: {w.summary}".strip(": ") if w.title else w.summary
+        for w in group if w.title or w.summary
+    )
+    return Window(segs, title, summary)
+
+
+def _group_windows(wins: list[Window], max_groups: int, max_chars: int) -> list[Window]:
+    """Merge consecutive windows down to at most `max_groups`, respecting `max_chars`."""
+    if max_groups <= 0 or len(wins) <= max_groups:
+        return wins
+    durs = [sum(_dur(s) for s in w.segments) for w in wins]
+    remaining_dur = sum(durs)
+    groups: list[list[Window]] = []
+    cur: list[Window] = []
+    cur_dur = 0.0
+    cur_ids: set[int] = set()
+    cur_chars = 0
+    for idx, w in enumerate(wins):
+        w_left = len(wins) - idx
+        groups_left = max_groups - len(groups)
+        add_chars = sum(len(s["text"]) + 24 for s in w.segments if s["id"] not in cur_ids)
+        target_dur = remaining_dur / max(1, groups_left)
+        if cur:
+            over_chars = cur_chars + add_chars > max_chars
+            must_flush_for_count = groups_left > 1 and w_left <= groups_left - 1
+            reached_target = (
+                groups_left > 1
+                and w_left >= groups_left
+                and (cur_dur >= target_dur or (cur_dur + durs[idx] - target_dur) > (target_dur - cur_dur))
+            )
+            if over_chars or must_flush_for_count or reached_target:
+                groups.append(cur)
+                remaining_dur -= cur_dur
+                cur, cur_dur, cur_ids, cur_chars = [], 0.0, set(), 0
+                add_chars = _win_chars(w.segments)
+        cur.append(w)
+        cur_dur += durs[idx]
+        cur_chars += add_chars
+        cur_ids.update(s["id"] for s in w.segments)
+    if cur:
+        groups.append(cur)
+    return [_merge_window_group(g) for g in groups]
+
+
 def remove_used(segments: list[dict], exclude: list[tuple[float, float]] | None) -> list[dict]:
     """Drop transcript segments that are already part of a clip."""
     if not exclude:
@@ -472,14 +539,18 @@ def plan_clips(
     if not wins:
         return []
 
-    # A requested number must also raise how many we ask each part of the video for.
+    if max_clips and len(wins) > max_clips:
+        wins = _group_windows(wins, max_clips, max_chars)
+
+    # A requested number caps and distributes how many we ask each part of the video for.
     share = -(-max_clips // len(wins)) + 1 if max_clips else 0
 
     raw: list[dict] = []
     errors: list[str] = []
     for n, w in enumerate(wins, 1):
         say(f"Searching part {n}/{len(wins)}" + (f": {w.title}" if w.title else ""))
-        messages = build_messages(w.segments, min_len, max_len, max(w.count or per_window, share), None, context, w.title, w.summary)
+        ask_n = share if max_clips else (w.count or per_window)
+        messages = build_messages(w.segments, min_len, max_len, ask_n, None, context, w.title, w.summary)
         try:
             data = complete_with_fallback(settings.models, messages, complete)
         except PlannerError as exc:
