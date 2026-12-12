@@ -1,17 +1,12 @@
-import { AlertTriangle, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { api, isBusy, type Config, type Job, type Options } from '../lib/api'
+import { AlertTriangle } from 'lucide-react'
+import { useState } from 'react'
+import { api, type Config, type Options } from '../lib/api'
 import OptionsPanel from '../components/OptionsPanel'
 import { DEFAULT_OPTIONS } from '../lib/options'
 import Hero from '../components/Hero'
 import Audience from '../components/Audience'
 import SourceInput, { type Source } from '../components/SourceInput'
-import { btn, card } from '../lib/ui'
-
-const badge: Record<string, string> = {
-  queued: 'bg-grey text-muted', running: 'bg-tint text-accent', ready: 'bg-ok/10 text-ok',
-  cancelled: 'bg-grey text-muted', finished: 'bg-tint text-accent', failed: 'bg-danger/10 text-danger',
-}
+import { btn } from '../lib/ui'
 
 const STEPS = [
   { title: 'Add your video', text: 'Paste a link or upload a file from your computer.' },
@@ -19,14 +14,11 @@ const STEPS = [
   { title: 'Watch and keep', text: 'Preview every clip, then save or download the ones you like.' },
 ]
 
-export default function Home({ config, open }: { config: Config | null; open: (id: string) => void }) {
+export default function Home({ config, open, signedIn, signIn }: { config: Config | null; open: (id: string) => void; signedIn: boolean; signIn: () => void }) {
   const [source, setSource] = useState<Source | null>(null)
   const [options, setOptions] = useState<Options>(DEFAULT_OPTIONS)
-  const [jobs, setJobs] = useState<Job[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => { api.jobs().then(setJobs).catch(() => {}) }, [])
 
   const submit = async () => {
     if (!source) return
@@ -38,10 +30,6 @@ export default function Home({ config, open }: { config: Config | null; open: (i
       const job = source.kind === 'url' ? await api.createFromUrl(source.url, body) : await api.createFromFile(source.file, body)
       open(job.id)
     } catch (e) { setError((e as Error).message); setBusy(false) }
-  }
-
-  const remove = async (id: string) => {
-    try { await api.remove(id); setJobs((j) => j.filter((x) => x.id !== id)) } catch (e) { setError((e as Error).message) }
   }
 
   return (
@@ -66,8 +54,8 @@ export default function Home({ config, open }: { config: Config | null; open: (i
               <SourceInput onChange={setSource} maxMb={config?.max_upload_mb ?? 4096} />
               <OptionsPanel value={options} onChange={setOptions} />
               {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-              <button type="button" disabled={!source || busy || (config !== null && !config.api_key_set)} onClick={submit} className={`${btn.solid} w-full !py-4 !text-base`}>
-                {busy ? 'Starting…' : 'Create clips'}
+              <button type="button" disabled={signedIn && (!source || busy || (config !== null && !config.api_key_set))} onClick={signedIn ? submit : signIn} className={`${btn.solid} w-full !py-4 !text-base`}>
+                {!signedIn ? 'Sign in to create clips' : busy ? 'Starting…' : 'Create clips'}
               </button>
             </div>
           </div>
@@ -82,24 +70,6 @@ export default function Home({ config, open }: { config: Config | null; open: (i
           </ol>
         </div>
 
-        {jobs.length > 0 && (
-          <div className="mx-auto mt-20 max-w-6xl" aria-label="Recent projects">
-            <h2 className="mb-5 text-3xl">Recent projects</h2>
-            <ul className="grid gap-3 md:grid-cols-2">
-              {jobs.map((j) => (
-                <li key={j.id} className={`${card} flex items-center gap-2 pr-2`}>
-                  <button type="button" onClick={() => open(j.id)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-4 text-left">
-                    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${badge[j.status]}`}>{j.status}</span>
-                    <span className="min-w-0 flex-1 truncate text-sm">{j.source}</span>
-                    <span className="shrink-0 text-xs text-muted">{j.clips.length} clip{j.clips.length === 1 ? '' : 's'}</span>
-                  </button>
-                  <button type="button" disabled={isBusy(j.status)} onClick={() => remove(j.id)} aria-label="Delete project"
-                    className="rounded-lg p-2 text-muted transition hover:bg-danger/10 hover:text-danger disabled:opacity-30"><Trash2 size={16} /></button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
       </section>
 
       <Audience />
