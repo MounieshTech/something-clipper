@@ -149,3 +149,25 @@ Different models per stage, set in `.env`:
 `python -m clipper models` lists the free OpenRouter models available now (longest context first) and suggests `.env` values; add `--test` (needs your key) to send each a tiny request and show which really answer. Free models change often, so run it when a run starts failing.
 
 Limits: topic quality depends on the free model; a very long video is analysed in several passes, so its summary is less exact.
+
+## Web app (branch `feature/web-app`)
+A Flask backend (`backend/`) wraps the same `ClipSession` the command line uses, and a React + Vite + Tailwind frontend (`frontend/`) drives it. The UI takes its cues from React Bits (spotlight cards, shiny text, aurora background) and Spectrum UI (stepper, number ticker, animated switches); the components are small local implementations built with Motion, not copied code.
+
+Run it (two terminals):
+
+```bash
+# 1) backend  (from the repo root, with your .env containing OPENROUTER_API_KEY)
+pip install -r backend/requirements.txt
+python -m backend.app                      # http://127.0.0.1:5000
+
+# 2) frontend
+cd frontend
+npm install
+npm run dev                                # http://localhost:5173  (proxies /api to :5000)
+```
+
+What it does: paste a link or upload a video, tune the settings (length, clip count, quality bar, captions, watermark, framing, layouts), watch live progress (server-sent events), preview and save clips, then **Create more** (new moments only) or **I'm done, clean up** (deletes everything but the clips). Jobs run one at a time because the work is CPU-heavy.
+
+API: `POST /api/jobs` (JSON `{url, options}` or multipart file), `GET /api/jobs`, `GET /api/jobs/<id>`, `GET /api/jobs/<id>/events`, `POST /api/jobs/<id>/more`, `POST /api/jobs/<id>/finish`, `DELETE /api/jobs/<id>`, `GET /api/jobs/<id>/clips/<file>`, `GET /api/config`, `GET /api/models`.
+
+Limits: no login, so keep it on your own machine (it binds to 127.0.0.1); only http(s) links and uploads are accepted (never server file paths); after a backend restart finished jobs stay viewable but "Create more" is unavailable for them; `npm run build` makes a static frontend in `frontend/dist`.

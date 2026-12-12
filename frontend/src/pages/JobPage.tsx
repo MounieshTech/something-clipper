@@ -1,0 +1,97 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { ArrowLeft, CheckCircle2, Film, Plus, Sparkles, XCircle } from 'lucide-react'
+import { useState } from 'react'
+import { api } from '../lib/api'
+import { useJob } from '../lib/useJob'
+import ClipCard from '../components/ClipCard'
+import LogPanel from '../components/LogPanel'
+import NumberTicker from '../components/NumberTicker'
+import SpotlightCard from '../components/SpotlightCard'
+import Stepper, { type Step } from '../components/Stepper'
+
+const STEPS: Step[] = [
+  { key: 'download', label: 'Get video', hint: 'Download or open' },
+  { key: 'transcribe', label: 'Transcribe', hint: 'Speech to text' },
+  { key: 'analyze', label: 'Understand', hint: 'Topics and hooks' },
+  { key: 'plan', label: 'Pick moments', hint: 'Choose and review' },
+  { key: 'render', label: 'Make clips', hint: 'Frame, caption, render' },
+]
+
+export default function JobPage({ id, back }: { id: string; back: () => void }) {
+  const { job, error, refresh } = useJob(id)
+  const [working, setWorking] = useState(false)
+  const [actionError, setActionError] = useState('')
+
+  if (!job) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 pt-20 text-center text-zinc-400">
+        {error ? <><p role="alert" className="text-red-300">{error}</p><button className="mt-4 underline" onClick={back}>Back</button></> : 'Loading…'}
+      </div>
+    )
+  }
+
+  const finished = job.status === 'ready' || job.status === 'finished'
+  const index = Math.max(0, STEPS.findIndex((s) => s.key === job.stage))
+  const act = async (fn: () => Promise<unknown>) => {
+    setWorking(true); setActionError('')
+    try { await fn(); await refresh() } catch (e) { setActionError((e as Error).message) } finally { setWorking(false) }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 pb-24 pt-10">
+      <button type="button" onClick={back} className="mb-6 inline-flex items-center gap-2 text-sm text-zinc-400 transition hover:text-white"><ArrowLeft size={16} /> New project</button>
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="truncate text-2xl font-semibold sm:text-3xl">{job.source}</h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            {job.status === 'queued' && 'Waiting for its turn…'}
+            {job.status === 'running' && 'Working. You can leave this page open or come back later.'}
+            {job.status === 'ready' && `Round ${job.rounds} done. Make more clips, or finish to clean up.`}
+            {job.status === 'finished' && 'Finished. Only your clips are kept.'}
+            {job.status === 'failed' && 'Something went wrong.'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 rounded-2xl border border-line bg-white/5 px-4 py-2.5">
+          <Film size={18} className="text-accent" /><NumberTicker value={job.clips.length} className="text-2xl font-semibold tabular-nums" />
+          <span className="text-sm text-zinc-400">clips</span>
+        </div>
+      </div>
+
+      <SpotlightCard className="mb-6 p-5 sm:p-6">
+        <Stepper steps={STEPS} current={index} failed={job.status === 'failed'} done={finished} />
+      </SpotlightCard>
+
+      {job.status === 'failed' && (
+        <div role="alert" className="mb-6 flex gap-3 rounded-2xl border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-200">
+          <XCircle size={18} className="mt-0.5 shrink-0" /><p className="break-words">{job.error || 'The job failed.'}</p>
+        </div>
+      )}
+
+      {job.status === 'ready' && (
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mb-8 flex flex-wrap items-center gap-3 rounded-2xl border border-accent/30 bg-accent/10 p-4">
+          <Sparkles size={18} className="text-accent" />
+          <p className="mr-auto text-sm">{job.clips.length ? 'Want more clips from this video?' : 'No clips this round.'}</p>
+          {job.can_make_more
+            ? <button disabled={working} onClick={() => act(() => api.more(id))} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-400 to-fuchsia-400 px-4 py-2 text-sm font-semibold text-ink transition hover:brightness-110 disabled:opacity-50"><Plus size={16} /> Create more</button>
+            : <span className="text-xs text-zinc-400">More rounds are unavailable after a server restart.</span>}
+          <button disabled={working} onClick={() => act(() => api.finish(id))} className="inline-flex items-center gap-2 rounded-xl border border-line bg-white/5 px-4 py-2 text-sm transition hover:bg-white/10 disabled:opacity-50"><CheckCircle2 size={16} /> I'm done, clean up</button>
+          {actionError && <p role="alert" className="basis-full text-sm text-red-300">{actionError}</p>}
+        </motion.div>
+      )}
+
+      {job.clips.length > 0 && (
+        <section aria-label="Clips" className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+          <AnimatePresence>
+            {job.clips.map((c, i) => (
+              <motion.div key={c.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 8) * 0.05 }}>
+                <ClipCard jobId={job.id} clip={c} />
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </section>
+      )}
+
+      <LogPanel log={job.log} />
+    </div>
+  )
+}
