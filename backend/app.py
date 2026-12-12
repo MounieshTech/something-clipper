@@ -111,6 +111,22 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
         except Exception as exc:
             return error(f"Could not fetch the model list: {exc}", 502)
 
+    @app.post("/api/probe")
+    def probe():
+        """Look up a link's title, length and picture without downloading the video."""
+        url = str((request.get_json(silent=True) or {}).get("url", "")).strip()
+        if not URL_RE.match(url):
+            return error("Enter a valid http(s) video link.", 400)
+        try:
+            import yt_dlp
+            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20}) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception:
+            return error("Could not read that link. Check it, or upload the file instead.", 502)
+        thumb = str(info.get("thumbnail") or "")
+        return jsonify({"title": info.get("title") or url, "uploader": info.get("uploader") or "",
+                        "duration": info.get("duration"), "thumbnail": thumb if thumb.startswith("https://") else ""})
+
     # ---- jobs ---------------------------------------------------------------
     @app.post("/api/jobs")
     def create_job():

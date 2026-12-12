@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, Film, Plus, Sparkles, XCircle } from 'lucide-r
 import { useState } from 'react'
 import { api, isBusy } from '../lib/api'
 import { useJob } from '../lib/useJob'
+import Wizard from '../components/Wizard'
 import ClipCard from '../components/ClipCard'
 import LogPanel from '../components/LogPanel'
 import NumberTicker from '../components/NumberTicker'
@@ -39,6 +40,7 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
 
   return (
     <div className="min-h-screen bg-grey px-4 pb-24 pt-28"><div className="mx-auto max-w-6xl">
+      <Wizard current={2} />
       <button type="button" onClick={back} className="mb-6 inline-flex items-center gap-2 text-sm text-muted transition hover:text-fg"><ArrowLeft size={16} /> New project</button>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">

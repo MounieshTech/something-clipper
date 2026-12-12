@@ -33,7 +33,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 const post = (url: string) => request<Job>(url, { method: 'POST' })
 
+export interface VideoInfo { title: string; uploader: string; duration: number | null; thumbnail: string }
+
 export const api = {
+  probe: (url: string) => request<VideoInfo>('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }),
   session: () => request<{ required: boolean; ok: boolean }>('/api/session'),
   login: (password: string) => request<void>('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) }),
   logout: () => request<void>('/api/logout', { method: 'POST' }),

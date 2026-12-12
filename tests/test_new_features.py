@@ -56,3 +56,8 @@ def test_password_protects_the_api(tmp_path, monkeypatch):
     assert client.post("/api/login", json={"password": "no"}).status_code == 401
     assert client.post("/api/login", json={"password": "secret"}).status_code == 204
     assert client.get("/api/jobs").status_code == 200
+
+
+def test_probe_rejects_non_links(tmp_path):
+    client = create_app(Settings(api_key="k"), data_dir=tmp_path).test_client()
+    assert client.post("/api/probe", json={"url": "file:///etc/passwd"}).status_code == 400

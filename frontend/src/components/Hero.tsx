@@ -13,7 +13,7 @@ function Ghost({ className }: { className: string }) {
   )
 }
 
-export default function Hero() {
+export default function Hero({ create }: { create: () => void }) {
   return (
     <section className="relative overflow-hidden bg-gradient-to-b from-wash to-grey px-4 pb-20 pt-32 text-center sm:pt-40">
       <Ghost className="-left-6 top-28 -rotate-[18deg]" />
@@ -28,7 +28,7 @@ export default function Hero() {
         <p className="mx-auto mt-6 max-w-xl text-pretty text-base leading-relaxed text-muted sm:text-lg">
           Paste a link or upload a file. clipsome finds the moments, adds captions and your watermark, and hands back vertical videos.
         </p>
-        <button type="button" onClick={() => document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' })} className={`${btn.solid} mt-8 !px-8 !py-4 !text-base`}>
+        <button type="button" onClick={create} className={`${btn.solid} mt-8 !px-8 !py-4 !text-base`}>
           Make your first clips
         </button>
       </div>

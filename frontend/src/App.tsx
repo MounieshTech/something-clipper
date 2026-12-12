@@ -4,6 +4,7 @@ import Logo from './components/Logo'
 import ThemeToggle from './components/ThemeToggle'
 import { btn } from './lib/ui'
 import { api, type Config } from './lib/api'
+import Create from './pages/Create'
 import Home from './pages/Home'
 import Projects from './pages/Projects'
 import JobPage from './pages/JobPage'
@@ -28,25 +29,27 @@ export default function App() {
   const open = (id: string) => go(`job/${id}`)
   const signedIn = auth?.ok ?? false
   const jobId = /^job\/([\w-]+)$/.exec(route)?.[1]
-  const toForm = () => { go(''); setTimeout(() => document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' }), 50) }
-  const needsLogin = !signedIn && (route === 'login' || route === 'projects' || jobId !== undefined)
+  const create = () => go('create')
+  const needsLogin = !signedIn && (route === 'login' || route === 'projects' || route === 'create' || jobId !== undefined)
 
   let page = null
   if (needsLogin) page = <Login done={() => { setAuth({ required: true, ok: true }); if (route === 'login') go('') }} />
-  else if (auth && jobId) page = <JobPage key={jobId} id={jobId} back={toForm} canSave={config?.cloud_save ?? false} />
-  else if (auth && route === 'projects') page = <Projects open={open} create={toForm} />
-  else if (auth) page = <Home config={config} open={open} signedIn={signedIn} signIn={() => go('login')} />
+  else if (auth && jobId) page = <JobPage key={jobId} id={jobId} back={create} canSave={config?.cloud_save ?? false} />
+  else if (auth && route === 'projects') page = <Projects open={open} create={create} />
+  else if (auth && route === 'create') page = <Create config={config} open={open} />
+  else if (auth) page = <Home create={create} />
 
   return (
     <div className="flex min-h-screen flex-col">
       <header className="fixed inset-x-0 top-0 z-30 px-3 pt-3 sm:px-6 sm:pt-4">
         <nav className="mx-auto flex max-w-6xl items-center justify-between rounded-2xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur">
-          <button type="button" onClick={() => go('')} className="flex items-center gap-2 font-display text-xl font-bold tracking-tight"><Logo /> <span className="max-[380px]:sr-only">clipsome</span></button>
+          <button type="button" onClick={() => go('')} className="flex items-center gap-2 font-display text-xl font-bold tracking-tight"><Logo /> <span className="max-[520px]:sr-only">clipsome</span></button>
           <div className="flex items-center gap-1 sm:gap-2">
             <ThemeToggle />
-            {signedIn && <a href="#/projects" aria-current={route === 'projects' ? 'page' : undefined} className="rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-tint hover:text-fg aria-[current=page]:text-accent">Projects</a>}
-            {signedIn && auth?.required && <button type="button" onClick={() => api.logout().then(() => { go(''); window.location.reload() })} className="px-2 text-sm text-muted hover:text-fg">Sign out</button>}
+            {signedIn && <a href="#/projects" aria-current={route === 'projects' ? 'page' : undefined} className="rounded-xl px-2 py-2 text-sm font-medium text-muted sm:px-3 hover:bg-tint hover:text-fg aria-[current=page]:text-accent">Projects</a>}
+            {signedIn && auth?.required && <button type="button" onClick={() => api.logout().then(() => { go(''); window.location.reload() })} className="whitespace-nowrap px-1 text-sm text-muted hover:text-fg sm:px-2">Sign out</button>}
             {auth && !signedIn && <button type="button" className={btn.outline} onClick={() => go('login')}>Sign in</button>}
+            {auth && <button type="button" className={`${btn.solid} whitespace-nowrap !px-3 !py-2 sm:!px-4`} onClick={create}>Create<span className="max-sm:sr-only"> clips</span></button>}
           </div>
         </nav>
       </header>

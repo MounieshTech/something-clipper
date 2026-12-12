@@ -1,31 +1,17 @@
-import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDown, SlidersHorizontal } from 'lucide-react'
-import { useState } from 'react'
 import type { Options } from '../lib/api'
 import { Field, Segmented, Slider, Toggle, inputClass } from './controls'
 
 const LANGUAGES = [['', 'Auto-detect'], ['en', 'English'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'],
   ['mr', 'Marathi'], ['bn', 'Bengali'], ['gu', 'Gujarati'], ['pa', 'Punjabi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese']]
 
-/** Everything the command line can do, as a collapsible settings panel. */
+/** Everything the command line can do, as settings. */
 export default function OptionsPanel({ value, onChange }: { value: Options; onChange: (o: Options) => void }) {
-  const [open, setOpen] = useState(false)
   const set = <K extends keyof Options>(k: K, v: Options[K]) => onChange({ ...value, [k]: v })
   const v = value as Required<Options>
   const auto = value.max_clips === undefined
 
   return (
-    <div className="rounded-2xl border border-line bg-surface">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-        className="flex w-full items-center justify-between px-4 py-3.5 text-left">
-        <span className="flex items-center gap-2.5 text-sm font-medium"><SlidersHorizontal size={16} className="text-accent" /> Clip settings
-          <span className="text-xs font-normal text-muted">length, captions, watermark, framing</span></span>
-        <ChevronDown size={18} className={`text-muted transition ${open ? 'rotate-180' : ''}`} />
-      </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="grid gap-6 border-t border-line p-4 sm:grid-cols-2">
+            <div className="grid gap-6 sm:grid-cols-2">
               <Field label="Clip length" hint="Shortest and longest clip">
                 <Slider value={v.min_len} min={10} max={Math.min(90, v.max_len)} step={5} onChange={(n) => set('min_len', n)} format={(n) => `${n}s min`} />
                 <Slider value={v.max_len} min={Math.max(20, v.min_len)} max={120} step={5} onChange={(n) => set('max_len', n)} format={(n) => `${n}s max`} />
@@ -70,9 +56,5 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
                 <Toggle checked={v.subtitles === 'auto'} onChange={(c) => set('subtitles', c ? 'auto' : 'keep')} label="Hide subtitles in the source" hint="Experimental" />
               </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
   )
 }
