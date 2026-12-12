@@ -39,7 +39,7 @@ export default function App() {
         </nav>
       </header>
       {offline && <p role="alert" className="bg-red-500/15 px-4 py-2 text-center text-sm text-red-200">Cannot reach the backend. Start it with <code>python -m backend.app</code>.</p>}
-      <main>{!auth ? null : !auth.ok ? <Login done={() => setAuth({ ...auth, ok: true })} /> : jobId ? <JobPage key={jobId} id={jobId} back={() => go(null)} /> : <Home config={config} open={go} />}</main>
+      <main>{!auth ? null : !auth.ok ? <Login done={() => setAuth({ ...auth, ok: true })} /> : jobId ? <JobPage key={jobId} id={jobId} back={() => go(null)} canSave={config?.cloud_save ?? false} /> : <Home config={config} open={go} />}</main>
     </>
   )
 }

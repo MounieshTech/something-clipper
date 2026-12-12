@@ -234,6 +234,14 @@ class JobManager:
         self._log(job, "cancelled", "Cancelled")
         self._set_status(job, "ready" if more else "cancelled")
 
+    def mark_saved(self, job_id: str, filename: str) -> None:
+        job = self._need(job_id)
+        with self._lock:
+            for clip in job.clips:
+                if clip["file"] == filename:
+                    clip["saved"] = True
+        self._save(job)
+
     def delete(self, job_id: str) -> None:
         job = self._need(job_id)
         with self._lock:

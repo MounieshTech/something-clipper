@@ -1,11 +1,18 @@
-import { Download, Play } from 'lucide-react'
+import { Check, CloudUpload, Download, Play } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { api, type Clip } from '../lib/api'
 import SpotlightCard from './SpotlightCard'
 
 const fmt = (s: number | null) => (s == null ? '' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`)
 
-export default function ClipCard({ jobId, clip }: { jobId: string; clip: Clip }) {
+export default function ClipCard({ jobId, clip, canSave }: { jobId: string; clip: Clip; canSave: boolean }) {
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(clip.saved ?? false)
+  const [problem, setProblem] = useState('')
+  const save = () => {
+    setSaving(true); setProblem('')
+    api.saveClip(jobId, clip.file).then(() => setSaved(true), (e: Error) => setProblem(e.message)).finally(() => setSaving(false))
+  }
   const video = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const toggle = () => {
@@ -32,9 +39,15 @@ export default function ClipCard({ jobId, clip }: { jobId: string; clip: Clip })
         <div className="flex items-center justify-between pt-1">
           <span className="text-xs text-zinc-500">{fmt(clip.start)}{length ? ` · ${length}s` : ''} · round {clip.round}</span>
           <a href={api.clipUrl(jobId, clip.file, true)} download className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium transition hover:bg-white/20">
-            <Download size={14} /> Save
+            <Download size={14} /> Download
           </a>
         </div>
+        {canSave && (
+          <button type="button" onClick={save} disabled={saving || saved} className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-accent/20 px-3 py-1.5 text-xs font-medium text-accent transition hover:bg-accent/30 disabled:opacity-60">
+            {saved ? <><Check size={14} /> Saved</> : <><CloudUpload size={14} /> {saving ? 'Saving…' : 'Save'}</>}
+          </button>
+        )}
+        {problem && <p role="alert" className="text-xs text-red-300">{problem}</p>}
       </div>
     </SpotlightCard>
   )

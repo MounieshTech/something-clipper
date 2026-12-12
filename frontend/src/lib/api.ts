@@ -3,7 +3,7 @@ export type Status = 'queued' | 'running' | 'ready' | 'finished' | 'failed' | 'c
 export interface LogEntry { i: number; t: number; stage: string; message: string }
 export interface Clip {
   id: string; file: string; title: string; start: number | null; end: number | null
-  score: number | null; reason: string; round: number
+  score: number | null; reason: string; round: number; saved?: boolean
 }
 export interface Job {
   id: string; source: string; status: Status; stage: string; error: string; created: number
@@ -11,7 +11,7 @@ export interface Job {
   options: Record<string, unknown>
 }
 export interface Config {
-  api_key_set: boolean; watermark_text: string; whisper_model: string; max_upload_mb: number
+  api_key_set: boolean; cloud_save: boolean; watermark_text: string; whisper_model: string; max_upload_mb: number
   models: { pick: string[]; review: string[]; analysis: string[] }
 }
 export interface FreeModel { id: string; context: number; name: string }
@@ -53,6 +53,7 @@ export const api = {
   more: (id: string) => post(`/api/jobs/${id}/more`),
   finish: (id: string) => post(`/api/jobs/${id}/finish`),
   remove: (id: string) => request<void>(`/api/jobs/${id}`, { method: 'DELETE' }),
+  saveClip: (id: string, file: string) => request<void>(`/api/jobs/${id}/clips/${encodeURIComponent(file)}/save`, { method: 'POST' }),
   clipUrl: (id: string, file: string, download = false) =>
     `/api/jobs/${id}/clips/${encodeURIComponent(file)}${download ? '?download=1' : ''}`,
 }

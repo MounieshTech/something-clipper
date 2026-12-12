@@ -17,7 +17,7 @@ const STEPS: Step[] = [
   { key: 'render', label: 'Make clips', hint: 'Frame, caption, render' },
 ]
 
-export default function JobPage({ id, back }: { id: string; back: () => void }) {
+export default function JobPage({ id, back, canSave }: { id: string; back: () => void; canSave: boolean }) {
   const { job, error, refresh } = useJob(id)
   const [working, setWorking] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -92,7 +92,7 @@ export default function JobPage({ id, back }: { id: string; back: () => void }) 
           <AnimatePresence>
             {job.clips.map((c, i) => (
               <motion.div key={c.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 8) * 0.05 }}>
-                <ClipCard jobId={job.id} clip={c} />
+                <ClipCard jobId={job.id} clip={c} canSave={canSave} />
               </motion.div>
             ))}
           </AnimatePresence>

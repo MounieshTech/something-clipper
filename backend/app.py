@@ -25,6 +25,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, jsonify, request, send_from_directory, session
 from flask_cors import CORS
 
+from backend import cloud
 from backend.jobs import URL_RE, JobManager, OptionError, parse_options
 from clipper.config import Settings, get_settings
 
@@ -93,6 +94,7 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
     @app.get("/api/config")
     def config():
         return jsonify({
+            "cloud_save": cloud.configured(),
             "api_key_set": bool(settings.api_key),
             "watermark_text": settings.watermark_text,
             "whisper_model": settings.whisper_model,
@@ -213,6 +215,21 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
         return send_from_directory(
             jobs.clips_dir(job_id), filename, mimetype="video/mp4", conditional=True,
             as_attachment=request.args.get("download") == "1")
+
+    @app.post("/api/jobs/<job_id>/clips/<filename>/save")
+    def save_clip(job_id, filename):
+        clip = next((c for c in job_or_404(job_id).clips if c["file"] == filename), None)
+        path = jobs.clips_dir(job_id) / filename
+        if clip is None or not path.is_file():
+            abort(404)
+        if not cloud.configured():
+            return error("Saving is not set up. Add SUPABASE_URL and SUPABASE_SECRET_KEY to .env.", 400)
+        try:
+            cloud.save_clip(path, job_id, clip)
+        except cloud.CloudError as exc:
+            return error(str(exc), 502)
+        jobs.mark_saved(job_id, filename)
+        return "", 204
 
     return app
 
