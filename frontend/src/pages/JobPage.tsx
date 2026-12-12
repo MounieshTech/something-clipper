@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowLeft, CheckCircle2, Film, Plus, Sparkles, XCircle } from 'lucide-react'
 import { useState } from 'react'
-import { api } from '../lib/api'
+import { api, isBusy } from '../lib/api'
 import { useJob } from '../lib/useJob'
 import ClipCard from '../components/ClipCard'
 import LogPanel from '../components/LogPanel'
@@ -49,6 +49,7 @@ export default function JobPage({ id, back }: { id: string; back: () => void }) 
             {job.status === 'ready' && `Round ${job.rounds} done. Make more clips, or finish to clean up.`}
             {job.status === 'finished' && 'Finished. Only your clips are kept.'}
             {job.status === 'failed' && 'Something went wrong.'}
+            {job.status === 'cancelled' && 'Cancelled.'}
           </p>
         </div>
         <div className="flex items-center gap-2 rounded-2xl border border-line bg-white/5 px-4 py-2.5">
@@ -56,6 +57,13 @@ export default function JobPage({ id, back }: { id: string; back: () => void }) 
           <span className="text-sm text-zinc-400">clips</span>
         </div>
       </div>
+
+      {isBusy(job.status) && job.stage !== 'cleanup' && (
+        <div className="mb-4 flex items-center justify-end gap-3">
+          {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
+          <button type="button" disabled={working} onClick={() => act(() => api.cancel(id))} className="inline-flex items-center gap-2 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-2 text-sm text-red-200 transition hover:bg-red-400/20 disabled:opacity-50"><XCircle size={16} /> Cancel job</button>
+        </div>
+      )}
 
       <SpotlightCard className="mb-6 p-5 sm:p-6">
         <Stepper steps={STEPS} current={index} failed={job.status === 'failed'} done={finished} />

@@ -4,11 +4,8 @@ import { useState } from 'react'
 import type { Options } from '../lib/api'
 import { Field, Segmented, Slider, Toggle, inputClass } from './controls'
 
-export const DEFAULT_OPTIONS: Required<Pick<Options, 'min_len' | 'max_len' | 'min_score' | 'review' | 'captions' | 'caption_position' | 'watermark_position' | 'watermark_opacity' | 'split_layout' | 'focus' | 'analysis' | 'subtitles' | 'aspect'>> & Options = {
-  min_len: 20, max_len: 60, min_score: 6, review: true, captions: true, caption_position: 'bottom',
-  watermark_position: 'top-right', watermark_opacity: 0.7, split_layout: true, focus: 'speaker',
-  analysis: true, subtitles: 'keep', aspect: '9:16',
-}
+const LANGUAGES = [['', 'Auto-detect'], ['en', 'English'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'],
+  ['mr', 'Marathi'], ['bn', 'Bengali'], ['gu', 'Gujarati'], ['pa', 'Punjabi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese']]
 
 /** Everything the command line can do, as a collapsible settings panel. */
 export default function OptionsPanel({ value, onChange }: { value: Options; onChange: (o: Options) => void }) {
@@ -32,6 +29,11 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
               <Field label="Clip length" hint="Shortest and longest clip">
                 <Slider value={v.min_len} min={10} max={Math.min(90, v.max_len)} step={5} onChange={(n) => set('min_len', n)} format={(n) => `${n}s min`} />
                 <Slider value={v.max_len} min={Math.max(20, v.min_len)} max={120} step={5} onChange={(n) => set('max_len', n)} format={(n) => `${n}s max`} />
+              </Field>
+              <Field label="Spoken language" hint="Pick it if auto-detect gets it wrong">
+                <select className={inputClass} aria-label="Spoken language" value={value.language ?? ''} onChange={(e) => set('language', e.target.value || undefined)}>
+                  {LANGUAGES.map(([code, name]) => <option key={code} value={code} className="bg-ink">{name}</option>)}
+                </select>
               </Field>
               <Field label="Number of clips" hint="Automatic is about one clip per 4 minutes">
                 <Toggle checked={auto} onChange={(a) => set('max_clips', a ? undefined : 5)} label="Automatic" />

@@ -472,11 +472,14 @@ def plan_clips(
     if not wins:
         return []
 
+    # A requested number must also raise how many we ask each part of the video for.
+    share = -(-max_clips // len(wins)) + 1 if max_clips else 0
+
     raw: list[dict] = []
     errors: list[str] = []
     for n, w in enumerate(wins, 1):
         say(f"Searching part {n}/{len(wins)}" + (f": {w.title}" if w.title else ""))
-        messages = build_messages(w.segments, min_len, max_len, w.count or per_window, None, context, w.title, w.summary)
+        messages = build_messages(w.segments, min_len, max_len, max(w.count or per_window, share), None, context, w.title, w.summary)
         try:
             data = complete_with_fallback(settings.models, messages, complete)
         except PlannerError as exc:
@@ -516,7 +519,18 @@ def plan_clips(
             say(f"Dropped '{c.title}': score {c.score} < {min_score}")
         else:
             passing.append(c)
-    return choose_spread(passing, target)
+    chosen = choose_spread(passing, target)
+
+    # The user asked for a number: top up with the next best clips below the quality bar.
+    if max_clips and len(chosen) < max_clips:
+        spare = sorted((c for c in final if c.score < min_score), key=lambda c: c.score, reverse=True)
+        extra = spare[: max_clips - len(chosen)]
+        if extra:
+            say(f"Added {len(extra)} clip(s) below the quality bar to get closer to {max_clips}")
+            chosen = sorted(chosen + extra, key=lambda c: c.start)
+        if len(chosen) < max_clips:
+            say(f"Only {len(chosen)} of {max_clips} clips possible: not enough separate, usable moments")
+    return chosen
 
 
 def choose_spread(clips: list[Clip], target: int, near_s: float = 300.0, crowding: float = 0.5) -> list[Clip]:

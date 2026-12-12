@@ -24,6 +24,10 @@ from clipper.config import Settings
 from clipper.pipeline import ClipSession, NoClipsFound, PipelineOptions
 from clipper.watermark import POSITIONS as WATERMARK_POSITIONS
 
+class Cancelled(BaseException):
+    """Not an Exception, so the pipeline's own error handling cannot swallow it."""
+
+
 URL_RE = re.compile(r"^https?://\S+$")
 
 # option name -> (type, allowed values / (min, max))
@@ -70,7 +74,7 @@ def parse_options(raw: dict | None) -> dict:
                 if isinstance(rule, set):
                     if value not in rule:
                         raise ValueError
-                elif len(value) > rule:
+                elif len(value) > rule or (key == "language" and not re.fullmatch(r"[a-z]{2,3}", value)):
                     raise ValueError
                 clean[key] = value
             else:
@@ -121,6 +125,7 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._sessions: dict[str, ClipSession] = {}
         self._lock = threading.RLock()
+        self._cancel: set[str] = set()
         self.changed = threading.Condition(self._lock)
         self._queue: queue.Queue = queue.Queue()
         self._load_saved()
@@ -200,9 +205,34 @@ class JobManager:
             if job.status in ("queued", "running"):
                 raise RuntimeError("The job is still working.")
             job.status, job.can_make_more = "queued", False  # so clients follow the cleanup
-        self._log(job, "queued", "Cleaning up: waiting for its turn")
+        self._log(job, "cleanup", "Cleaning up: waiting for its turn")
         self._queue.put(("finish", job_id, None))
         return job
+
+    def cancel(self, job_id: str) -> Job:
+        """Stop a queued job now, or a running one at its next step."""
+        job = self._need(job_id)
+        with self._lock:
+            if job.status not in ("queued", "running") or job.stage == "cleanup":
+                raise RuntimeError("There is nothing to cancel.")
+            self._cancel.add(job_id)
+            queued = job.status == "queued"
+        if queued:
+            self._cancelled(job)
+        else:
+            self._log(job, job.stage, "Cancelling: stopping after the current step")
+        return job
+
+    def _check_cancel(self, job: Job) -> None:
+        if job.id in self._cancel:
+            raise Cancelled
+
+    def _cancelled(self, job: Job) -> None:
+        """A cancelled "more" round keeps the earlier clips; a cancelled first round ends the job."""
+        more = job.rounds > 0 and job.id in self._sessions
+        job.can_make_more = more
+        self._log(job, "cancelled", "Cancelled")
+        self._set_status(job, "ready" if more else "cancelled")
 
     def delete(self, job_id: str) -> None:
         job = self._need(job_id)
@@ -246,8 +276,15 @@ class JobManager:
             job = self.get(job_id)
             if job is None:
                 continue
+            if action != "finish" and job.id in self._cancel:
+                self._cancel.discard(job.id)  # already marked when it was cancelled
+                if job.status != "queued":
+                    continue
             try:
                 getattr(self, f"_do_{action}")(job, arg)
+            except Cancelled:
+                self._cancel.discard(job_id)
+                self._cancelled(job)
             except Exception as exc:  # a job must never kill the worker
                 self._log(job, "error", str(exc))
                 self._set_status(job, "failed", str(exc))
@@ -255,7 +292,12 @@ class JobManager:
     def _do_start(self, job: Job, source: str) -> None:
         self._set_status(job, "running")
         opts = PipelineOptions(out_dir=self.job_dir(job.id) / "out", **job.options)
-        session = self._factory(source, opts, self.settings, lambda stage, msg: self._log(job, stage, msg))
+        def progress(stage: str, message: str) -> None:
+            self._check_cancel(job)
+            self._log(job, stage, message)
+
+        session = self._factory(source, opts, self.settings, progress)
+        session.check_cancel = lambda: self._check_cancel(job)
         with self._lock:
             self._sessions[job.id] = session
         session.prepare()
@@ -269,6 +311,7 @@ class JobManager:
         self._round(job, session)
 
     def _round(self, job: Job, session: ClipSession) -> None:
+        self._check_cancel(job)
         try:
             new = session.make_clips()
         except NoClipsFound as exc:

@@ -14,12 +14,15 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
+import secrets
+import time
 from pathlib import Path
 
-from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory, session
 from flask_cors import CORS
 
 from backend.jobs import URL_RE, JobManager, OptionError, parse_options
@@ -34,7 +37,7 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
     data = Path(data_dir or os.environ.get("CLIPPER_DATA", "data"))
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_MB", "4096")) * 1024 * 1024
-    CORS(app, origins=[o for o in os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o])
+    CORS(app, supports_credentials=True, origins=[o for o in os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o])
 
     kwargs = {"session_factory": session_factory} if session_factory else {}
     jobs = JobManager(data / "jobs", settings, **kwargs)
@@ -56,6 +59,35 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
     @app.errorhandler(413)
     def _413(e):
         return error("That file is too large.", 413)
+
+    # ---- login (on when APP_PASSWORD is set) ---------------------------------
+    password = os.environ.get("APP_PASSWORD", "")
+    app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+    app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+
+    @app.before_request
+    def require_login():
+        open_paths = ("/api/login", "/api/session")
+        if password and request.method != "OPTIONS" and request.path not in open_paths and not session.get("ok"):
+            return error("Please sign in.", 401)
+
+    @app.get("/api/session")
+    def session_info():
+        return jsonify({"required": bool(password), "ok": not password or bool(session.get("ok"))})
+
+    @app.post("/api/login")
+    def login():
+        given = str((request.get_json(silent=True) or {}).get("password", ""))
+        if not password or not hmac.compare_digest(given.encode(), password.encode()):
+            time.sleep(1)  # slows password guessing
+            return error("Wrong password.", 401)
+        session["ok"] = True
+        return "", 204
+
+    @app.post("/api/logout")
+    def logout():
+        session.clear()
+        return "", 204
 
     # ---- config -------------------------------------------------------------
     @app.get("/api/config")
@@ -156,6 +188,14 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
         except RuntimeError as exc:
             return error(str(exc), 409)
 
+    @app.post("/api/jobs/<job_id>/cancel")
+    def cancel(job_id):
+        job_or_404(job_id)
+        try:
+            return jsonify(jobs.cancel(job_id).to_dict(since=10**9))
+        except RuntimeError as exc:
+            return error(str(exc), 409)
+
     @app.delete("/api/jobs/<job_id>")
     def delete(job_id):
         job_or_404(job_id)
@@ -178,4 +218,8 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
 
 
 if __name__ == "__main__":
-    create_app().run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "5000")), threaded=True)
+    app = create_app()  # loads .env
+    host = os.environ.get("HOST", "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost") and not os.environ.get("APP_PASSWORD"):
+        raise SystemExit("Set APP_PASSWORD before opening the app to other computers.")
+    app.run(host=host, port=int(os.environ.get("PORT", "5000")), threaded=True)

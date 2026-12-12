@@ -17,7 +17,8 @@ export function useJob(id: string) {
     try { apply(await api.job(id)) } catch (e) { setError((e as Error).message) }
   }, [id, apply])
 
-  useEffect(() => { log.current = []; setJob(null); void refresh() }, [id, refresh])
+  // JobPage is keyed by id, so state starts fresh for each job
+  useEffect(() => { api.job(id).then(apply, (e: Error) => setError(e.message)) }, [id, apply])
 
   const busy = job ? isBusy(job.status) : false
   useEffect(() => {
@@ -33,7 +34,7 @@ export function useJob(id: string) {
   }, [busy, id, apply, refresh])
 
   // when a stream ends (job reached a resting state) fetch the final picture once
-  useEffect(() => { if (job && !busy) void refresh() }, [busy]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!busy) api.job(id).then(apply, () => {}) }, [busy, id, apply])
 
   return { job, error, refresh }
 }

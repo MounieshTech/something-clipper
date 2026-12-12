@@ -2,14 +2,15 @@ import { AnimatePresence, motion } from 'motion/react'
 import { AlertTriangle, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, isBusy, type Config, type Job, type Options } from '../lib/api'
-import OptionsPanel, { DEFAULT_OPTIONS } from '../components/OptionsPanel'
+import OptionsPanel from '../components/OptionsPanel'
+import { DEFAULT_OPTIONS } from '../lib/options'
 import ShinyText from '../components/ShinyText'
 import SourceInput, { type Source } from '../components/SourceInput'
 import SpotlightCard from '../components/SpotlightCard'
 
 const badge: Record<string, string> = {
   queued: 'bg-zinc-500/20 text-zinc-300', running: 'bg-accent/20 text-accent', ready: 'bg-emerald-400/15 text-emerald-300',
-  finished: 'bg-sky-400/15 text-sky-300', failed: 'bg-red-400/15 text-red-300',
+  cancelled: 'bg-amber-400/15 text-amber-300', finished: 'bg-sky-400/15 text-sky-300', failed: 'bg-red-400/15 text-red-300',
 }
 
 export default function Home({ config, open }: { config: Config | null; open: (id: string) => void }) {

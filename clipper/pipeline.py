@@ -89,6 +89,7 @@ class ClipSession:
         self.work = self.out / "work"
         self.clips_dir = self.out / "clips"
         self.video: Path | None = None
+        self.check_cancel: Callable[[], None] = lambda: None  # may raise to stop the work
         self.transcript: dict | None = None
         self.clips: list[dict] = []  # every clip made in this session, all rounds
         self.context = ""  # title / channel / description of the video, if we have them
@@ -110,7 +111,8 @@ class ClipSession:
             self.transcript = load_transcript(transcript_path)
         else:
             self._say("transcribe", f"Transcribing locally (whisper '{self.settings.whisper_model}')")
-            self.transcript = transcribe(self.video, self.work, self.settings.whisper_model, self.options.language)
+            self.transcript = transcribe(self.video, self.work, self.settings.whisper_model, self.options.language,
+                                         check=self.check_cancel)
             save_transcript(self.transcript, transcript_path)
         self.context = self._load_context()
         self._run_analysis()

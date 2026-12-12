@@ -24,7 +24,8 @@ def decode_audio(video: Path):
     return audio
 
 
-def transcribe(video: Path, workdir: Path, model_name: str = "base", language: str | None = None) -> dict:
+def transcribe(video: Path, workdir: Path, model_name: str = "base", language: str | None = None,
+               check=lambda: None) -> dict:
     """Return {"language", "duration", "segments": [{"id","start","end","text","words":[...]}]}."""
     from faster_whisper import WhisperModel  # lazy: heavy import
 
@@ -35,6 +36,7 @@ def transcribe(video: Path, workdir: Path, model_name: str = "base", language: s
     raw_segments, info = model.transcribe(audio, word_timestamps=True, vad_filter=True, language=language)
     segments = []
     for i, seg in enumerate(raw_segments):
+        check()
         words = [
             {"start": float(w.start), "end": float(w.end), "word": w.word.strip()}
             for w in (seg.words or [])

@@ -171,3 +171,6 @@ What it does: paste a link or upload a video, tune the settings (length, clip co
 API: `POST /api/jobs` (JSON `{url, options}` or multipart file), `GET /api/jobs`, `GET /api/jobs/<id>`, `GET /api/jobs/<id>/events`, `POST /api/jobs/<id>/more`, `POST /api/jobs/<id>/finish`, `DELETE /api/jobs/<id>`, `GET /api/jobs/<id>/clips/<file>`, `GET /api/config`, `GET /api/models`.
 
 Limits: no login, so keep it on your own machine (it binds to 127.0.0.1); only http(s) links and uploads are accepted (never server file paths); after a backend restart finished jobs stay viewable but "Create more" is unavailable for them; `npm run build` makes a static frontend in `frontend/dist`.
+
+## Password, cancel and language (branch `feature/client-side`)
+Set `APP_PASSWORD` in `.env` to require a sign-in. A running job can be cancelled (it stops after the current step). Choose the spoken language under Clip settings, or leave it on auto-detect. A chosen clip count may use clips below the quality bar.
