@@ -45,8 +45,12 @@ export const api = {
   models: () => request<{ models: FreeModel[] }>('/api/models'),
   jobs: () => request<Job[]>('/api/jobs'),
   job: (id: string) => request<Job>(`/api/jobs/${id}`),
-  createFromUrl: (url: string, options: Options) =>
-    request<Job>('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, options }) }),
+  createFromUrl: (url: string, options: Options, title?: string) =>
+    request<Job>('/api/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, options, ...(title ? { title } : {}) }),
+    }),
   createFromFile: (file: File, options: Options) => {
     const form = new FormData()
     form.append('file', file)

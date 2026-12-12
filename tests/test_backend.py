@@ -147,3 +147,29 @@ def test_clip_download_works_with_relative_data_dir(tmp_path, monkeypatch):
     assert resp.mimetype == "video/mp4"
     assert "attachment" in resp.headers["Content-Disposition"]
     assert resp.data == b"fakevideo"
+
+
+def test_youtube_title_used_as_project_label(tmp_path):
+    class TitledSession(FakeSession):
+        def prepare(self):
+            work = self.options.out_dir / "work"
+            work.mkdir(parents=True, exist_ok=True)
+            (work / "info.json").write_text(json.dumps({"title": "Downloaded Video Title"}), encoding="utf-8")
+
+    app = create_app(Settings(api_key="k"), tmp_path, session_factory=TitledSession)
+    c = app.test_client()
+    jid1 = c.post("/api/jobs", json={"url": "https://youtu.be/abc", "title": "Probed Video Title"}).get_json()["id"]
+    assert wait_for(c, jid1, {"ready"})["source"] == "Probed Video Title"
+
+    jid2 = c.post("/api/jobs", json={"url": "https://youtu.be/xyz"}).get_json()["id"]
+    assert wait_for(c, jid2, {"ready"})["source"] == "Downloaded Video Title"
+
+    # Existing saved jobs with a URL label backfill from out/work/info.json on reload
+    legacy = tmp_path / "jobs" / "legacy123456"
+    (legacy / "out" / "work").mkdir(parents=True)
+    (legacy / "out" / "work" / "info.json").write_text(json.dumps({"title": "Saved Legacy Title"}), encoding="utf-8")
+    (legacy / "job.json").write_text(json.dumps({
+        "id": "legacy123456", "source": "https://youtu.be/old", "options": {}, "status": "ready",
+    }), encoding="utf-8")
+    reloaded = create_app(Settings(api_key="k"), tmp_path, session_factory=TitledSession).test_client()
+    assert reloaded.get("/api/jobs/legacy123456").get_json()["source"] == "Saved Legacy Title"

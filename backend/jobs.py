@@ -146,6 +146,25 @@ class JobManager:
         except OSError:
             pass
 
+    def _read_video_title(self, job_id: str) -> str:
+        info_path = self.job_dir(job_id) / "out" / "work" / "info.json"
+        try:
+            data = json.loads(info_path.read_text(encoding="utf-8"))
+            return str(data.get("title") or "").strip()[:200]
+        except (OSError, ValueError, TypeError):
+            return ""
+
+    def _sync_title(self, job: Job) -> None:
+        if not URL_RE.match(job.source_label):
+            return
+        title = self._read_video_title(job.id)
+        if not title:
+            return
+        with self.changed:
+            job.source_label = title
+            self.changed.notify_all()
+        self._save(job)
+
     def _load_saved(self) -> None:
         for meta in sorted(self.root.glob("*/job.json")):
             try:
@@ -161,6 +180,7 @@ class JobManager:
             if job.status in ("queued", "running"):  # the server stopped mid-job
                 job.status, job.error = "failed", "The server restarted while this job was running."
             job.can_make_more = False  # the in-memory session is gone
+            self._sync_title(job)
             self._jobs[job.id] = job
 
     # ---- public API ---------------------------------------------------------
@@ -311,6 +331,7 @@ class JobManager:
         with self._lock:
             self._sessions[job.id] = session
         session.prepare()
+        self._sync_title(job)
         self._round(job, session)
 
     def _do_more(self, job: Job, _arg) -> None:

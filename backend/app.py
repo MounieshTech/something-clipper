@@ -158,10 +158,12 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
             upload.save(target)
             jobs.start(job, str(target))
         else:
-            url = str((request.get_json(silent=True) or {}).get("url", "")).strip()
+            body = request.get_json(silent=True) or {}
+            url = str(body.get("url", "")).strip()
             if not URL_RE.match(url):
                 return error("Enter a valid http(s) video link.", 400)
-            job = jobs.create(url, url, options)
+            title = str(body.get("title") or "").strip()[:200]
+            job = jobs.create(url, title or url, options)
         return jsonify(job.to_dict()), 201
 
     @app.get("/api/jobs")

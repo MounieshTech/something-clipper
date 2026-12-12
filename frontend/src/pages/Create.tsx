@@ -35,7 +35,9 @@ export default function Create({ config, open }: { config: Config | null; open: 
     try {
       // "" means no watermark; undefined means the server default
       const body = { ...options, watermark_text: options.watermark_text === '' ? '' : options.watermark_text?.trim() || undefined }
-      const job = source.kind === 'url' ? await api.createFromUrl(source.url, body) : await api.createFromFile(source.file, body)
+      const job = source.kind === 'url'
+        ? await api.createFromUrl(source.url, body, info?.title)
+        : await api.createFromFile(source.file, body)
       open(job.id)
     } catch (e) { setError((e as Error).message); setBusy(false) }
   }
