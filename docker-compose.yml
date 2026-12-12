@@ -1,0 +1,23 @@
+# Backend + Cloudflare Tunnel. Put your secrets in .env (see .env.example), then:
+#   docker compose up -d --build
+services:
+  backend:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - clipper-data:/data          # jobs, uploads, clips, downloaded models
+    expose:
+      - "5000"
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    depends_on:
+      - backend
+
+volumes:
+  clipper-data:

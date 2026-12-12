@@ -3,14 +3,15 @@ export type Status = 'queued' | 'running' | 'ready' | 'finished' | 'failed'
 export interface LogEntry { i: number; t: number; stage: string; message: string }
 export interface Clip {
   id: string; file: string; title: string; start: number | null; end: number | null
-  score: number | null; reason: string; round: number
+  score: number | null; reason: string; round: number; url: string; download_url: string
 }
 export interface Job {
   id: string; source: string; status: Status; stage: string; error: string; created: number
   rounds: number; can_make_more: boolean; clips: Clip[]; log: LogEntry[]; log_size: number
-  options: Record<string, unknown>
+  options: Record<string, unknown>; access: string
 }
 export interface Config {
+  auth: boolean; supabase_url: string; supabase_anon_key: string
   api_key_set: boolean; watermark_text: string; whisper_model: string; max_upload_mb: number
   models: { pick: string[]; review: string[]; analysis: string[] }
 }
@@ -23,10 +24,21 @@ export type Options = Partial<{
   split_layout: boolean; focus: string; analysis: boolean; subtitles: string; aspect: string
 }>
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init)
+/** Backend address: empty in dev (Vite proxies /api), the tunnel URL when the frontend is on Cloudflare Pages. */
+export const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+
+let tokenGetter: () => Promise<string | null> = async () => null
+export const setTokenGetter = (fn: () => Promise<string | null>) => { tokenGetter = fn }
+export const absolute = (path: string) => (/^https?:/.test(path) ? path : API_BASE + path)
+
+async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const token = await tokenGetter()
+  const headers = new Headers(init.headers)
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const res = await fetch(absolute(url), { ...init, headers })
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))
+  if (res.status === 401) window.dispatchEvent(new Event('clipsome:signed-out'))
   if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`)
   return body as T
 }
@@ -49,8 +61,6 @@ export const api = {
   more: (id: string) => post(`/api/jobs/${id}/more`),
   finish: (id: string) => post(`/api/jobs/${id}/finish`),
   remove: (id: string) => request<void>(`/api/jobs/${id}`, { method: 'DELETE' }),
-  clipUrl: (id: string, file: string, download = false) =>
-    `/api/jobs/${id}/clips/${encodeURIComponent(file)}${download ? '?download=1' : ''}`,
 }
 
 export const isBusy = (s: Status) => s === 'queued' || s === 'running'

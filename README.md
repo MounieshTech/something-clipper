@@ -171,3 +171,6 @@ What it does: paste a link or upload a video, tune the settings (length, clip co
 API: `POST /api/jobs` (JSON `{url, options}` or multipart file), `GET /api/jobs`, `GET /api/jobs/<id>`, `GET /api/jobs/<id>/events`, `POST /api/jobs/<id>/more`, `POST /api/jobs/<id>/finish`, `DELETE /api/jobs/<id>`, `GET /api/jobs/<id>/clips/<file>`, `GET /api/config`, `GET /api/models`.
 
 Limits: no login, so keep it on your own machine (it binds to 127.0.0.1); only http(s) links and uploads are accepted (never server file paths); after a backend restart finished jobs stay viewable but "Create more" is unavailable for them; `npm run build` makes a static frontend in `frontend/dist`.
+
+### Hosting it
+Login (Supabase), a database (SQLite by default, Postgres via `DATABASE_URL`), clip storage on Cloudflare R2, a Dockerfile, a Compose file with a Cloudflare Tunnel, and a step-by-step guide for an Oracle free VM + Cloudflare Pages are on branch `feature/deploy-auth-db`. See `DEPLOY.md`.

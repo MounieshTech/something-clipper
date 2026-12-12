@@ -84,7 +84,7 @@ export default function JobPage({ id, back }: { id: string; back: () => void }) 
           <AnimatePresence>
             {job.clips.map((c, i) => (
               <motion.div key={c.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 8) * 0.05 }}>
-                <ClipCard jobId={job.id} clip={c} />
+                <ClipCard clip={c} />
               </motion.div>
             ))}
           </AnimatePresence>

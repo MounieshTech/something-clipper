@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from clipper.config import Settings
+from backend.store import JobStore
 from clipper.pipeline import ClipSession, NoClipsFound, PipelineOptions
 
 URL_RE = re.compile(r"^https?://\S+$")
@@ -98,6 +99,7 @@ class Job:
     clips: list[dict] = field(default_factory=list)  # {"id","file","title","start","end","score","reason","round"}
     rounds: int = 0
     can_make_more: bool = False
+    user_id: str = "local"
 
     def to_dict(self, since: int = 0) -> dict:
         return {
@@ -112,10 +114,15 @@ SessionFactory = Callable[[str, PipelineOptions, Settings, Callable], ClipSessio
 
 
 class JobManager:
-    def __init__(self, root: Path, settings: Settings, session_factory: SessionFactory = ClipSession) -> None:
+    def __init__(self, root: Path, settings: Settings, session_factory: SessionFactory = ClipSession,
+                 store: JobStore | None = None, on_clip: Callable[[Job, Path], None] | None = None,
+                 max_active_per_user: int = 0) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.settings = settings
+        self.store = store
+        self._on_clip = on_clip  # e.g. upload to R2; failures are logged, never fatal
+        self.max_active_per_user = max_active_per_user  # 0 = unlimited
         self._factory = session_factory
         self._jobs: dict[str, Job] = {}
         self._sessions: dict[str, ClipSession] = {}
@@ -134,22 +141,25 @@ class JobManager:
         return self.job_dir(job_id) / "out" / "clips"
 
     def _save(self, job: Job) -> None:
+        if self.store is None:
+            return
         try:
-            (self.job_dir(job.id) / "job.json").write_text(json.dumps(job.to_dict(), ensure_ascii=False), encoding="utf-8")
-        except OSError:
+            self.store.save(job.id, job.user_id, job.status, job.created, job.to_dict())
+        except Exception:  # a database hiccup must not stop clipping
             pass
 
     def _load_saved(self) -> None:
-        for meta in sorted(self.root.glob("*/job.json")):
+        if self.store is None:
+            return
+        for user_id, data in self.store.load_all():
             try:
-                data = json.loads(meta.read_text(encoding="utf-8"))
                 job = Job(
                     id=data["id"], source_label=data.get("source", ""), options=data.get("options", {}),
                     status=data.get("status", "failed"), stage=data.get("stage", ""), error=data.get("error", ""),
                     created=data.get("created", 0.0), log=data.get("log", []), clips=data.get("clips", []),
-                    rounds=data.get("rounds", 0),
+                    rounds=data.get("rounds", 0), user_id=user_id,
                 )
-            except (OSError, ValueError, KeyError):
+            except KeyError:
                 continue
             if job.status in ("queued", "running"):  # the server stopped mid-job
                 job.status, job.error = "failed", "The server restarted while this job was running."
@@ -157,9 +167,13 @@ class JobManager:
             self._jobs[job.id] = job
 
     # ---- public API ---------------------------------------------------------
-    def new_job(self, label: str, options: dict) -> Job:
+    def active_for(self, user_id: str) -> int:
+        with self._lock:
+            return sum(1 for j in self._jobs.values() if j.user_id == user_id and j.status in ("queued", "running"))
+
+    def new_job(self, label: str, options: dict, user_id: str = "local") -> Job:
         """Register a job and make its folder; call start() once the source is ready."""
-        job = Job(id=uuid.uuid4().hex[:12], source_label=label, options=options)
+        job = Job(id=uuid.uuid4().hex[:12], source_label=label, options=options, user_id=user_id)
         self.job_dir(job.id).mkdir(parents=True)
         with self._lock:
             self._jobs[job.id] = job
@@ -171,16 +185,17 @@ class JobManager:
         self._queue.put(("start", job.id, source))
         return job
 
-    def create(self, source: str, label: str, options: dict) -> Job:
-        return self.start(self.new_job(label, options), source)
+    def create(self, source: str, label: str, options: dict, user_id: str = "local") -> Job:
+        return self.start(self.new_job(label, options, user_id), source)
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
             return self._jobs.get(job_id)
 
-    def list(self) -> list[Job]:
+    def list(self, user_id: str | None = None) -> list[Job]:
         with self._lock:
-            return sorted(self._jobs.values(), key=lambda j: j.created, reverse=True)
+            mine = [j for j in self._jobs.values() if user_id is None or j.user_id == user_id]
+            return sorted(mine, key=lambda j: j.created, reverse=True)
 
     def request_more(self, job_id: str) -> Job:
         job = self._need(job_id)
@@ -209,6 +224,11 @@ class JobManager:
             self._jobs.pop(job_id, None)
             self._sessions.pop(job_id, None)
         shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+        if self.store is not None:
+            try:
+                self.store.delete(job_id)
+            except Exception:
+                pass
 
     def wait_for_change(self, job_id: str, seen: int, timeout: float = 15.0) -> Job | None:
         """Block until the job's log has grown past `seen` entries (or timeout)."""
@@ -278,10 +298,17 @@ class JobManager:
             job.rounds += 1
             for clip in new:
                 path = Path(clip["path"])
+                remote = False
+                if self._on_clip:
+                    try:
+                        self._on_clip(job, path)
+                        remote = True
+                    except Exception as exc:
+                        self._log(job, "render", f"Could not upload {path.name} to storage: {exc}")
                 job.clips.append({
                     "id": path.stem, "file": path.name, "title": clip.get("title", ""),
                     "start": clip.get("start"), "end": clip.get("end"), "score": clip.get("score"),
-                    "reason": clip.get("reason", ""), "round": job.rounds,
+                    "reason": clip.get("reason", ""), "round": job.rounds, "remote": remote,
                 })
             job.can_make_more = True
         self._log(job, "done", f"Made {len(new)} clip(s)")

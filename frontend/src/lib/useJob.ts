@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, isBusy, type Job } from './api'
+import { absolute, api, isBusy, type Job } from './api'
 
 /** Follow one job: live updates over server-sent events, with plain polling as a fallback. */
 export function useJob(id: string) {
@@ -20,17 +20,18 @@ export function useJob(id: string) {
   useEffect(() => { log.current = []; setJob(null); void refresh() }, [id, refresh])
 
   const busy = job ? isBusy(job.status) : false
+  const access = job?.access ?? ''
   useEffect(() => {
     if (!busy) return
     let poll: ReturnType<typeof setInterval> | undefined
-    const source = new EventSource(`/api/jobs/${id}/events`)
+    const source = new EventSource(absolute(`/api/jobs/${id}/events${access ? `?t=${encodeURIComponent(access)}` : ''}`))
     source.onmessage = (m) => apply(JSON.parse(m.data) as Job)
     source.onerror = () => {
       source.close()
       poll ??= setInterval(() => void refresh(), 2000)
     }
     return () => { source.close(); if (poll) clearInterval(poll) }
-  }, [busy, id, apply, refresh])
+  }, [busy, id, access, apply, refresh])
 
   // when a stream ends (job reached a resting state) fetch the final picture once
   useEffect(() => { if (job && !busy) void refresh() }, [busy]) // eslint-disable-line react-hooks/exhaustive-deps

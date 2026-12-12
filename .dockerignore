@@ -1,0 +1,10 @@
+.git
+.env
+.venv
+data
+out
+work
+frontend
+tests
+**/__pycache__
+**/node_modules
