@@ -26,7 +26,8 @@ export default function Home({ config, open }: { config: Config | null; open: (i
     setBusy(true); setError('')
     try {
       const watermark = options.watermark_text?.trim()
-      const body = { ...options, watermark_text: watermark || undefined }
+      // "" means no watermark; undefined means the server default
+      const body = { ...options, watermark_text: options.watermark_text === '' ? '' : watermark || undefined }
       const job = source.kind === 'url' ? await api.createFromUrl(source.url, body) : await api.createFromFile(source.file, body)
       open(job.id)
     } catch (e) { setError((e as Error).message); setBusy(false) }

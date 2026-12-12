@@ -31,7 +31,7 @@ export default function JobPage({ id, back }: { id: string; back: () => void }) 
   }
 
   const finished = job.status === 'ready' || job.status === 'finished'
-  const index = Math.max(0, STEPS.findIndex((s) => s.key === job.stage))
+  const index = Math.max(0, STEPS.findIndex((s) => s.key === job.log.findLast((e) => STEPS.some((x) => x.key === e.stage))?.stage))
   const act = async (fn: () => Promise<unknown>) => {
     setWorking(true); setActionError('')
     try { await fn(); await refresh() } catch (e) { setActionError((e as Error).message) } finally { setWorking(false) }

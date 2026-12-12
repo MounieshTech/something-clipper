@@ -42,7 +42,7 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
               </Field>
               <Field label="Frame" hint="Output shape">
                 <Segmented label="Aspect" value={v.aspect} onChange={(a) => set('aspect', a)}
-                  options={[{ value: '9:16', label: 'Vertical 9:16' }, { value: '1:1', label: 'Square' }, { value: '16:9', label: 'Wide' }]} />
+                  options={[{ value: '9:16', label: 'Vertical 9:16' }, { value: '16:9', label: 'Wide' }]} />
               </Field>
               <Field label="Who to follow" hint="Speaker uses voice + mouth movement">
                 <Segmented label="Focus" value={v.focus} onChange={(f) => set('focus', f)}
@@ -52,7 +52,8 @@ export default function OptionsPanel({ value, onChange }: { value: Options; onCh
                 <Segmented label="Caption position" value={v.caption_position} onChange={(c) => set('caption_position', c)}
                   options={[{ value: 'top', label: 'Top' }, { value: 'middle', label: 'Middle' }, { value: 'bottom', label: 'Bottom' }]} />
               </Field>
-              <Field label="Watermark text" hint="Leave empty for the default; clear it with the switch below">
+              <Field label="Watermark text" hint="Leave empty for the default">
+                <Toggle checked={value.watermark_text !== ''} onChange={(on) => set('watermark_text', on ? undefined : '')} label="Show watermark" />
                 <input className={inputClass} maxLength={40} placeholder="clipsome" value={value.watermark_text ?? ''}
                   onChange={(e) => set('watermark_text', e.target.value)} />
                 <Segmented label="Watermark position" value={v.watermark_position} onChange={(p) => set('watermark_position', p)}

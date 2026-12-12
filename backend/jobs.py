@@ -22,6 +22,7 @@ from typing import Callable
 
 from clipper.config import Settings
 from clipper.pipeline import ClipSession, NoClipsFound, PipelineOptions
+from clipper.watermark import POSITIONS as WATERMARK_POSITIONS
 
 URL_RE = re.compile(r"^https?://\S+$")
 
@@ -35,13 +36,13 @@ OPTION_SPECS: dict[str, tuple] = {
     "captions": (bool, None),
     "caption_position": (str, {"bottom", "middle", "top"}),
     "watermark_text": (str, 40),
-    "watermark_position": (str, {"top-right", "top-left", "bottom-right", "bottom-left", "center"}),
+    "watermark_position": (str, set(WATERMARK_POSITIONS)),
     "watermark_opacity": (float, (0.1, 1.0)),
     "split_layout": (bool, None),
     "focus": (str, {"speaker", "pair"}),
     "analysis": (bool, None),
     "subtitles": (str, {"auto", "keep", "off"}),
-    "aspect": (str, {"9:16", "16:9", "1:1"}),
+    "aspect": (str, {"9:16", "16:9"}),
     "language": (str, 12),
 }
 
@@ -54,7 +55,7 @@ def parse_options(raw: dict | None) -> dict:
     """Keep only known options, with the right type and range. Raises OptionError."""
     clean: dict = {}
     for key, value in (raw or {}).items():
-        if value is None or value == "":
+        if value is None or (value == "" and key != "watermark_text"):
             continue
         if key not in OPTION_SPECS:
             raise OptionError(f"Unknown option: {key}")
@@ -198,6 +199,8 @@ class JobManager:
         with self._lock:
             if job.status in ("queued", "running"):
                 raise RuntimeError("The job is still working.")
+            job.status, job.can_make_more = "queued", False  # so clients follow the cleanup
+        self._log(job, "queued", "Cleaning up: waiting for its turn")
         self._queue.put(("finish", job_id, None))
         return job
 

@@ -124,3 +124,13 @@ def test_needs_api_key(tmp_path):
     app = create_app(Settings(api_key=""), tmp_path, session_factory=FakeSession)
     assert app.test_client().post("/api/jobs", json={"url": "https://a.b/c"}).status_code == 400
     assert app.test_client().get("/api/config").get_json()["api_key_set"] is False
+
+
+def test_watermark_options_match_the_renderer():
+    from backend.jobs import OptionError, parse_options
+
+    assert parse_options({"watermark_position": "top-center"}) == {"watermark_position": "top-center"}
+    assert parse_options({"watermark_text": ""}) == {"watermark_text": ""}
+    for bad in ({"watermark_position": "center"}, {"aspect": "1:1"}):
+        with pytest.raises(OptionError):
+            parse_options(bad)
