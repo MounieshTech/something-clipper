@@ -60,6 +60,7 @@ export default function JobPage({ id, back, canSave }: { id: string; back: () =>
             {job.status === 'finished' && 'Finished. Only your clips are kept.'}
             {job.status === 'failed' && 'Something went wrong.'}
             {job.status === 'cancelled' && 'Cancelled.'}
+            {' '}Clips requested per round: {typeof job.options.max_clips === 'number' ? job.options.max_clips : 'automatic'}.
           </p>
         </div>
         <div className="flex items-center gap-2 rounded-2xl border border-line bg-grey px-4 py-2.5">

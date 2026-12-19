@@ -61,3 +61,13 @@ def test_password_protects_the_api(tmp_path, monkeypatch):
 def test_probe_rejects_non_links(tmp_path):
     client = create_app(Settings(api_key="k"), data_dir=tmp_path).test_client()
     assert client.post("/api/probe", json={"url": "file:///etc/passwd"}).status_code == 400
+
+
+def test_one_clip_means_one_clip():
+    segments = [{"id": i, "start": i * 5.0, "end": i * 5.0 + 4.8, "text": "word " * 11 + "done.",
+                 "words": [{"start": i * 5.0 + j * 0.4, "end": i * 5.0 + j * 0.4 + 0.3,
+                            "word": "done." if j == 11 else "word"} for j in range(12)]} for i in range(360)]
+    reply = '{"clips": [%s]}' % ",".join(
+        '{"start_segment": %d, "end_segment": %d, "title": "t", "score": 9}' % (i * 30, i * 30 + 5) for i in range(12))
+    clips = plan_clips(segments, Settings(api_key="k"), max_clips=1, complete=lambda m, x: reply, review=False)
+    assert len(clips) == 1
