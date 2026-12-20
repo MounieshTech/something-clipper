@@ -119,13 +119,17 @@ def create_app(settings: Settings | None = None, data_dir: str | Path | None = N
             return error("Enter a valid http(s) video link.", 400)
         try:
             import yt_dlp
+            from clipper.download import ytdlp_extra_opts
             with yt_dlp.YoutubeDL({
                 "quiet": True, "no_warnings": True, "noplaylist": True,
                 "socket_timeout": 20, "color": "never", "remote_components": ["ejs:github"],
+                **ytdlp_extra_opts(),
             }) as ydl:
                 info = ydl.extract_info(url, download=False)
-        except Exception:
-            return error("Could not read that link. Check it, or upload the file instead.", 502)
+        except Exception as exc:
+            from clipper.download import explain_error
+            app.logger.warning("probe failed for %s: %s", url, exc)  # the real reason shows up in Render's logs
+            return error(explain_error(exc), 502)
         thumb = str(info.get("thumbnail") or "")
         return jsonify({"title": info.get("title") or url, "uploader": info.get("uploader") or "",
                         "duration": info.get("duration"), "thumbnail": thumb if thumb.startswith("https://") else ""})
